@@ -1,0 +1,26 @@
+services:
+  gebrher-db:
+    image: postgres:16
+    container_name: gebrher_postgres
+    restart: always
+    environment:
+      POSTGRES_USER: gebrher_admin
+      POSTGRES_PASSWORD: GebrherSecure2026!
+      POSTGRES_DB: gebrher_sacco_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  gebrher-redis:
+    image: redis:7
+    container_name: gebrher_redis
+    restart: always
+    ports:
+      - "6379:6379"
+    volumes:
+      - redisdata:/data
+
+volumes:
+  pgdata:
+  redisdata:
