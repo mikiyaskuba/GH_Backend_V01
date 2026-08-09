@@ -26,24 +26,19 @@ export class GuarantorAllocationEntity {
   @JoinColumn({ name: 'guarantor_member_id' })
   guarantorMember: MemberEntity;
 
-  @Column({
-    type: 'numeric',
-    precision: 18,
-    scale: 4,
-    transformer: new BigNumberTransformer(),
-  })
+  @Column({ type: 'text', transformer: new BigNumberTransformer() })
   lockedAmount: BigNumber;
 
   @Column({
-    type: 'enum',
+    type: 'simple-enum',
     enum: GuarantorAllocationStatus,
     default: GuarantorAllocationStatus.ACTIVE,
   })
   status: GuarantorAllocationStatus;
 
-  @CreateDateColumn({ type: 'timestamptz' })
+  @CreateDateColumn()
   createdAt: Date;
 
-  @UpdateDateColumn({ type: 'timestamptz' })
+  @UpdateDateColumn()
   updatedAt: Date;
 }

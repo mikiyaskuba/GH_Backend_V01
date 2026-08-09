@@ -1,12 +1,21 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { CoreLedgerService } from './core-ledger.service';
+import { DataSource } from 'typeorm';
 
 describe('CoreLedgerService', () => {
   let service: CoreLedgerService;
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
-      providers: [CoreLedgerService],
+      providers: [
+        CoreLedgerService,
+        {
+          provide: DataSource,
+          useValue: {
+            createQueryRunner: jest.fn(),
+          },
+        },
+      ],
     }).compile();
 
     service = module.get<CoreLedgerService>(CoreLedgerService);

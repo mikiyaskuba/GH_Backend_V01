@@ -1,6 +1,7 @@
 import { Injectable, BadRequestException, ConflictException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
+import * as bcrypt from 'bcryptjs';
 import { MemberEntity, AccountEntity, MemberStatus, AccountType } from '@app/database';
 import { RegisterMemberDto } from '../dto/register-member.dto';
 
@@ -58,6 +59,9 @@ export class MemberService {
         });
       }
 
+      const plainPassword = dto.password || 'Password123!';
+      const passwordHash = await bcrypt.hash(plainPassword, 12);
+
       const member = queryRunner.manager.create(MemberEntity, {
         memberCode,
         firstName: dto.firstName,
@@ -66,6 +70,7 @@ export class MemberService {
         phoneNumber: dto.phoneNumber,
         kebeleOrFaydaId: dto.kebeleOrFaydaId,
         status: MemberStatus.ACTIVE,
+        passwordHash,
         maritalStatusCertDate: dto.maritalStatusCertDate ? new Date(dto.maritalStatusCertDate) : null,
         referredByMember,
       });

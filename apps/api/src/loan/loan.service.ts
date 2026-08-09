@@ -25,6 +25,7 @@ import { LoanEligibilityService, GuarantorRulesService } from '@app/business-rul
 import { ApplyLoanDto } from './dto/apply-loan.dto';
 import { ApproveLoanDto } from './dto/approve-loan.dto';
 import { RepayLoanDto } from './dto/repay-loan.dto';
+import { RequestLoanDto } from './dto/request-loan.dto';
 
 @Injectable()
 export class LoanService {
@@ -716,6 +717,48 @@ export class LoanService {
         await manager.save(AccountEntity, acc);
       }
     }
+  }
+  /**
+   * POST /loans/request (MEMBER self-service)
+   *
+   * Lightweight loan request path for mobile members.
+   * Creates a SUBMITTED loan application without requiring guarantor UUIDs.
+   * A STAFF/ADMIN will review and formally process it via applyForLoan.
+   */
+  async requestLoan(
+    memberId: string,
+    dto: RequestLoanDto,
+  ): Promise<{ id: string; status: string; message: string }> {
+    const member = await this.memberRepo.findOne({ where: { id: memberId } });
+    if (!member) throw new NotFoundException('Member not found.');
+
+    const principal = new BigNumber(dto.principalAmount);
+    if (principal.isLessThanOrEqualTo(0)) {
+      throw new BadRequestException('Principal amount must be greater than zero.');
+    }
+
+    // Default interest rate based on tenure
+    const tenureYears = Math.ceil(dto.tenureMonths / 12);
+    const rateMap: Record<number, number> = {
+      1: 0.12, 2: 0.13, 3: 0.14, 4: 0.14, 5: 0.15, 6: 0.16, 7: 0.16, 8: 0.17, 9: 0.17,
+    };
+    const interestRate = new BigNumber(rateMap[tenureYears] ?? 0.14);
+
+    const loanApp = this.loanAppRepo.create({
+      member,
+      principalAmount: principal,
+      interestRate,
+      tenureMonths: dto.tenureMonths,
+      purpose: dto.purpose,
+      status: LoanStatus.SUBMITTED,
+    });
+    const saved = await this.loanAppRepo.save(loanApp);
+
+    return {
+      id: saved.id,
+      status: saved.status,
+      message: 'Loan request submitted successfully. A SACCO officer will review your application.',
+    };
   }
 
   async getLoanById(loanId: string): Promise<LoanApplicationEntity> {

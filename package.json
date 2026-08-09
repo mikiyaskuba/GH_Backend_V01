@@ -17,7 +17,7 @@
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
-    "test:e2e": "jest --config ./apps/gebrher-sacco-backend/test/jest-e2e.json"
+    "test:e2e": "jest --config ./apps/api/test/jest-e2e.json"
   },
   "dependencies": {
     "@nestjs/bullmq": "^11.0.4",
@@ -29,7 +29,9 @@
     "@nestjs/platform-express": "^11.0.1",
     "@nestjs/schedule": "^6.1.3",
     "@nestjs/typeorm": "^11.0.3",
+    "@types/better-sqlite3": "^9.6.0",
     "bcryptjs": "^3.0.3",
+    "better-sqlite3": "^13.0.3",
     "bignumber.js": "^11.1.5",
     "bullmq": "^6.0.6",
     "class-transformer": "^0.5.1",
@@ -40,6 +42,7 @@
     "pg": "^8.22.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
+    "sqlite3": "^6.0.1",
     "typeorm": "^1.1.0"
   },
   "devDependencies": {
@@ -90,6 +93,7 @@
       "<rootDir>/libs/"
     ],
     "moduleNameMapper": {
+      "^@app/database(|/.*)$": "<rootDir>/libs/database/src/$1",
       "^@app/business-rules(|/.*)$": "<rootDir>/libs/business-rules/src/$1",
       "^@app/core-ledger(|/.*)$": "<rootDir>/libs/core-ledger/src/$1"
     }

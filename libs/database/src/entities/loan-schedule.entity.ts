@@ -27,49 +27,28 @@ export class LoanScheduleEntity {
   @Column({ type: 'date' })
   dueDate: Date;
 
-  @Column({
-    type: 'numeric',
-    precision: 18,
-    scale: 4,
-    transformer: new BigNumberTransformer(),
-  })
+  @Column({ type: 'text', transformer: new BigNumberTransformer() })
   principalDue: BigNumber;
 
-  @Column({
-    type: 'numeric',
-    precision: 18,
-    scale: 4,
-    transformer: new BigNumberTransformer(),
-  })
+  @Column({ type: 'text', transformer: new BigNumberTransformer() })
   interestDue: BigNumber;
 
-  @Column({
-    type: 'numeric',
-    precision: 18,
-    scale: 4,
-    transformer: new BigNumberTransformer(),
-  })
+  @Column({ type: 'text', transformer: new BigNumberTransformer() })
   totalDue: BigNumber;
 
-  @Column({
-    type: 'numeric',
-    precision: 18,
-    scale: 4,
-    default: '0.0000',
-    transformer: new BigNumberTransformer(),
-  })
+  @Column({ type: 'text', default: '0.0000', transformer: new BigNumberTransformer() })
   paidAmount: BigNumber;
 
   @Column({
-    type: 'enum',
+    type: 'simple-enum',
     enum: LoanScheduleStatus,
     default: LoanScheduleStatus.UNPAID,
   })
   status: LoanScheduleStatus;
 
-  @CreateDateColumn({ type: 'timestamptz' })
+  @CreateDateColumn()
   createdAt: Date;
 
-  @UpdateDateColumn({ type: 'timestamptz' })
+  @UpdateDateColumn()
   updatedAt: Date;
 }

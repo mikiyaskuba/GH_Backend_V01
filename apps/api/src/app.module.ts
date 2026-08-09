@@ -11,11 +11,23 @@ import { CronModule } from './cron/cron.module';
 import { ReportsModule } from './reports/reports.module';
 import { Controller, Get } from '@nestjs/common';
 
+import { SeedModule } from './seed/seed.module';
+
 @Controller()
 class HealthController {
   @Get()
-  health() {
+  healthRoot() {
     return { status: 'ok', service: 'gebrher-sacco-api', version: '1.0.0' };
+  }
+
+  @Get('healthz')
+  healthz() {
+    return { status: 'ok', timestamp: new Date().toISOString() };
+  }
+
+  @Get('health')
+  health() {
+    return { status: 'ok', timestamp: new Date().toISOString() };
   }
 }
 
@@ -31,6 +43,7 @@ class HealthController {
     LoanModule,
     CronModule,
     ReportsModule,
+    SeedModule,
   ],
   controllers: [HealthController],
 })

@@ -20,8 +20,9 @@ export class RegisterMemberDto {
   @IsNotEmpty()
   kebeleOrFaydaId: string;
 
+  @IsOptional()
   @IsBoolean()
-  isSingle: boolean;
+  isSingle?: boolean;
 
   @IsOptional()
   @IsDateString()
@@ -30,4 +31,8 @@ export class RegisterMemberDto {
   @IsOptional()
   @IsString()
   referrerMemberCode?: string;
+
+  @IsOptional()
+  @IsString()
+  password?: string;
 }

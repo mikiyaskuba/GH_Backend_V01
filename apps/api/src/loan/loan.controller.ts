@@ -14,6 +14,7 @@ import { LoanService } from './loan.service';
 import { ApplyLoanDto } from './dto/apply-loan.dto';
 import { ApproveLoanDto } from './dto/approve-loan.dto';
 import { RepayLoanDto } from './dto/repay-loan.dto';
+import { RequestLoanDto } from './dto/request-loan.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -31,6 +32,20 @@ export class LoanController {
   @Roles(MemberRole.STAFF, MemberRole.ADMIN)
   async applyForLoan(@Body() dto: ApplyLoanDto) {
     return this.loanService.applyForLoan(dto);
+  }
+
+  /**
+   * Self-service loan request for mobile members.
+   * Creates a SUBMITTED loan application that STAFF/ADMIN will review.
+   * Accepts MEMBER role — no guarantor UUID required.
+   */
+  @Post('request')
+  @Roles(MemberRole.MEMBER, MemberRole.STAFF, MemberRole.ADMIN)
+  async requestLoan(
+    @Body() dto: RequestLoanDto,
+    @CurrentUser() currentUser: MemberEntity,
+  ) {
+    return this.loanService.requestLoan(currentUser.id, dto);
   }
 
   /** Disburse an approved loan and generate its amortization schedule. ADMIN only. */

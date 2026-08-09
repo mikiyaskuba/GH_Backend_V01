@@ -22,6 +22,7 @@ async function bootstrap() {
   app.useGlobalPipes(
     new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true }),
   );
+  app.enableCors({ origin: true, credentials: true });
   app.setGlobalPrefix('api/v1');
   app.enableShutdownHooks();
 

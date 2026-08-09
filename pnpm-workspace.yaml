@@ -1,3 +1,5 @@
 allowBuilds:
+  better-sqlite3: true
   msgpackr-extract: false
+  sqlite3: true
   unrs-resolver: false

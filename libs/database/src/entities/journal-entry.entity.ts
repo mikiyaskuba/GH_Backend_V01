@@ -13,7 +13,7 @@ export class JournalEntryEntity {
   @Column({ type: 'text' })
   narration: string;
 
-  @CreateDateColumn({ type: 'timestamptz' })
+  @CreateDateColumn()
   createdAt: Date;
 
   @OneToMany(() => LedgerPostingEntity, (posting) => posting.journalEntry, { cascade: true })

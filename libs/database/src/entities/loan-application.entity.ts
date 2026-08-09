@@ -22,38 +22,28 @@ export class LoanApplicationEntity {
   @JoinColumn({ name: 'member_id' })
   member: MemberEntity;
 
-  @Column({
-    type: 'numeric',
-    precision: 18,
-    scale: 4,
-    transformer: new BigNumberTransformer(),
-  })
+  @Column({ type: 'text', transformer: new BigNumberTransformer() })
   principalAmount: BigNumber;
 
   /** Annual interest rate, e.g. 0.12 for 12% */
-  @Column({
-    type: 'numeric',
-    precision: 8,
-    scale: 6,
-    transformer: new BigNumberTransformer(),
-  })
+  @Column({ type: 'text', transformer: new BigNumberTransformer() })
   interestRate: BigNumber;
 
   @Column({ type: 'int' })
   tenureMonths: number;
 
-  @Column({ type: 'enum', enum: LoanStatus, default: LoanStatus.SUBMITTED })
+  @Column({ type: 'simple-enum', enum: LoanStatus, default: LoanStatus.SUBMITTED })
   status: LoanStatus;
 
   @Column({ type: 'text' })
   purpose: string;
 
-  @Column({ type: 'timestamptz', nullable: true })
+  @Column({ nullable: true })
   disbursedAt: Date;
 
-  @CreateDateColumn({ type: 'timestamptz' })
+  @CreateDateColumn()
   createdAt: Date;
 
-  @UpdateDateColumn({ type: 'timestamptz' })
+  @UpdateDateColumn()
   updatedAt: Date;
 }

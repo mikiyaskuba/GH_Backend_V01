@@ -32,10 +32,10 @@ export class MemberEntity {
   @Column({ length: 50 })
   kebeleOrFaydaId: string;
 
-  @Column({ type: 'enum', enum: MemberStatus, default: MemberStatus.PENDING })
+  @Column({ type: 'simple-enum', enum: MemberStatus, default: MemberStatus.PENDING })
   status: MemberStatus;
 
-  @Column({ type: 'enum', enum: MemberRole, default: MemberRole.MEMBER })
+  @Column({ type: 'simple-enum', enum: MemberRole, default: MemberRole.MEMBER })
   role: MemberRole;
 
   /** bcrypt hash — nullable to allow gradual password onboarding */
@@ -52,9 +52,9 @@ export class MemberEntity {
   @JoinColumn({ name: 'referred_by_member_id' })
   referredByMember: MemberEntity;
 
-  @CreateDateColumn({ type: 'timestamptz' })
+  @CreateDateColumn()
   createdAt: Date;
 
-  @UpdateDateColumn({ type: 'timestamptz' })
+  @UpdateDateColumn()
   updatedAt: Date;
 }

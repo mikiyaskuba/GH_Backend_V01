@@ -18,14 +18,9 @@ export class LedgerPostingEntity {
   @JoinColumn({ name: 'account_id' })
   account: AccountEntity;
 
-  @Column({
-    type: 'numeric',
-    precision: 18,
-    scale: 4,
-    transformer: new BigNumberTransformer(),
-  })
+  @Column({ type: 'text', transformer: new BigNumberTransformer() })
   amount: BigNumber;
 
-  @CreateDateColumn({ type: 'timestamptz' })
+  @CreateDateColumn()
   createdAt: Date;
 }

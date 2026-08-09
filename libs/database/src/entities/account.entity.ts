@@ -14,12 +14,12 @@ export class AccountEntity {
   @Column({ unique: true, length: 30 })
   accountNumber: string;
 
-  @Column({ type: 'enum', enum: AccountType })
+  @Column({ type: 'simple-enum', enum: AccountType })
   accountType: AccountType;
 
   @Column({ type: 'boolean', default: false })
   isLocked: boolean;
 
-  @CreateDateColumn({ type: 'timestamptz' })
+  @CreateDateColumn()
   createdAt: Date;
 }
