@@ -26,10 +26,21 @@ import { MemberEntity, MemberRole } from '@app/database';
 export class LoanController {
   constructor(private readonly loanService: LoanService) {}
 
-  /** Submit a new loan application. STAFF/ADMIN only. */
+  /** Submit a new loan application. Members can apply for themselves; Staff/Admin can apply for anyone. */
   @Post('apply')
-  @Roles(MemberRole.STAFF, MemberRole.ADMIN)
-  async applyForLoan(@Body() dto: ApplyLoanDto) {
+  @Roles(MemberRole.MEMBER, MemberRole.STAFF, MemberRole.ADMIN)
+  async applyForLoan(
+    @Body() dto: ApplyLoanDto,
+    @CurrentUser() currentUser: MemberEntity,
+  ) {
+    // Prevent a regular member from applying for a loan under someone else's memberCode
+    if (
+      currentUser.role === MemberRole.MEMBER && 
+      dto.memberCode !== currentUser.memberCode
+    ) {
+      throw new ForbiddenException('You can only apply for a loan for yourself.');
+    }
+
     return this.loanService.applyForLoan(dto);
   }
 

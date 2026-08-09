@@ -1,0 +1,17 @@
+$kind: http-request
+name: 'Repay Loan'
+method: POST
+url: '{{baseUrl}}/api/v1/loans/{{loanId}}/repay'
+order: 3000
+headers:
+  - key: Authorization
+    value: 'Bearer {{token}}'
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "amount": "1500",
+      "referenceId": "TXN-1001"
+    }

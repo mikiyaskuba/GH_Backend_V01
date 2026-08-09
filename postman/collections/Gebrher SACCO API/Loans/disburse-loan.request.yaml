@@ -1,0 +1,16 @@
+$kind: http-request
+name: 'Disburse Loan'
+method: POST
+url: '{{baseUrl}}/api/v1/loans/{{loanId}}/disburse'
+order: 2000
+headers:
+  - key: Authorization
+    value: 'Bearer {{token}}'
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "approvalNote": "Approved after review"
+    }

@@ -8,7 +8,7 @@ import { LedgerPostingEntity } from './entities/ledger-posting.entity';
 import { LoanApplicationEntity } from './entities/loan-application.entity';
 import { LoanScheduleEntity } from './entities/loan-schedule.entity';
 import { GuarantorAllocationEntity } from './entities/guarantor-allocation.entity';
-
+import { DepositRequestEntity } from './entities/deposit-request.entity';
 const entities = [
   MemberEntity,
   AccountEntity,
@@ -17,6 +17,7 @@ const entities = [
   LoanApplicationEntity,
   LoanScheduleEntity,
   GuarantorAllocationEntity,
+  DepositRequestEntity
 ];
 
 @Module({

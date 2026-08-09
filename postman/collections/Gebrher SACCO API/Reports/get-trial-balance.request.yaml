@@ -1,0 +1,8 @@
+$kind: http-request
+name: 'Get Trial Balance'
+method: GET
+url: '{{baseUrl}}/api/v1/reports/trial-balance'
+order: 2000
+headers:
+  - key: Authorization
+    value: 'Bearer {{token}}'

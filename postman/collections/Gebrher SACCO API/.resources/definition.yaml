@@ -1,0 +1,12 @@
+$kind: collection
+name: 'Gebrher SACCO API'
+description: 'Generated from NestJS implementation in apps/api/src. Global prefix: /api/v1.'
+variables:
+  - key: baseUrl
+    value: 'http://localhost:3000'
+  - key: token
+    value: ''
+  - key: memberCode
+    value: 'MEM001'
+  - key: loanId
+    value: '00000000-0000-0000-0000-000000000000'

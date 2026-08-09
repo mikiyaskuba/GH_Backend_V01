@@ -1,0 +1,8 @@
+$kind: http-request
+name: 'Get Balance Sheet'
+method: GET
+url: '{{baseUrl}}/api/v1/reports/balance-sheet'
+order: 1000
+headers:
+  - key: Authorization
+    value: 'Bearer {{token}}'

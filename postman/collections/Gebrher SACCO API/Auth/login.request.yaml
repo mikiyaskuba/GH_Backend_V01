@@ -1,0 +1,15 @@
+$kind: http-request
+name: 'Login'
+method: POST
+url: '{{baseUrl}}/api/v1/auth/login'
+order: 1000
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "memberCode": "MEM001",
+      "password": "password123"
+    }
