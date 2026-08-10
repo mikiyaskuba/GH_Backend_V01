@@ -11,6 +11,7 @@ describe('LoanController', () => {
   beforeEach(async () => {
     loanService = {
       applyForLoan: jest.fn(),
+      requestLoan: jest.fn(),
       disburseLoan: jest.fn(),
       repayLoan: jest.fn(),
       getLoanById: jest.fn(),
@@ -37,6 +38,22 @@ describe('LoanController', () => {
       const result = await controller.applyForLoan(dto);
       expect(loanService.applyForLoan).toHaveBeenCalledWith(dto);
       expect(result).toEqual({ id: 'loan-1', ...dto });
+    });
+  });
+
+  describe('requestLoan', () => {
+    it('should submit a request for the authenticated member', async () => {
+      const dto: any = {
+        principalAmount: '10000',
+        tenureMonths: 12,
+        purpose: 'Personal',
+      };
+      const member: any = { id: 'member-1', role: MemberRole.MEMBER };
+      const response = { id: 'loan-1', status: 'SUBMITTED', message: 'Submitted' };
+      loanService.requestLoan.mockResolvedValue(response);
+
+      await expect(controller.requestLoan(dto, member)).resolves.toEqual(response);
+      expect(loanService.requestLoan).toHaveBeenCalledWith(member.id, dto);
     });
   });
 

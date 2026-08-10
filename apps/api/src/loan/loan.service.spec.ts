@@ -44,7 +44,11 @@ describe('LoanService', () => {
       },
     };
 
-    loanAppRepo = { findOne: jest.fn() };
+    loanAppRepo = {
+      findOne: jest.fn(),
+      create: jest.fn((data) => data),
+      save: jest.fn(async (data) => ({ id: 'loan-1', ...data })),
+    };
     scheduleRepo = { find: jest.fn() };
     guarantorAllocRepo = { find: jest.fn() };
     memberRepo = { findOne: jest.fn() };
@@ -199,6 +203,28 @@ describe('LoanService', () => {
     it('should throw NotFoundException when loan is missing', async () => {
       loanAppRepo.findOne.mockResolvedValue(null);
       await expect(service.getLoanById('missing-loan')).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('requestLoan', () => {
+    it('should create a submitted request for the authenticated member', async () => {
+      const member = { id: 'member-1', memberCode: 'GEB-2026-0001' };
+      memberRepo.findOne.mockResolvedValue(member);
+
+      const result = await service.requestLoan(member.id, {
+        principalAmount: '10000',
+        tenureMonths: 12,
+        purpose: 'Personal',
+      });
+
+      expect(loanAppRepo.create).toHaveBeenCalledWith(expect.objectContaining({
+        member,
+        principalAmount: expect.any(BigNumber),
+        tenureMonths: 12,
+        purpose: 'Personal',
+        status: LoanStatus.SUBMITTED,
+      }));
+      expect(result).toEqual(expect.objectContaining({ id: 'loan-1', status: LoanStatus.SUBMITTED }));
     });
   });
 });
