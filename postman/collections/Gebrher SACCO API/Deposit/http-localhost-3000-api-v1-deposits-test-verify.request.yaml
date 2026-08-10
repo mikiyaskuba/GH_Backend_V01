@@ -1,0 +1,19 @@
+$kind: http-request
+name: 'Test Verify Deposit'
+description: 'Tests Verify.ET transaction validation only. No DB, no ledger posting, and no auth required.'
+url: '{{baseUrl}}/api/v1/deposits/test-verify'
+method: POST
+headers:
+  - key: Content-Type
+    value: 'application/json'
+body:
+  type: json
+  content: |-
+    {
+      "amount": "11.00",
+      "bankReference": "DH95NQNOVN",
+      "bank": "telebirr"
+    }
+settings:
+  disabledSystemHeaders: []
+order: 1786300284095

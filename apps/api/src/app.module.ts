@@ -10,7 +10,7 @@ import { LoanModule } from './loan/loan.module';
 import { CronModule } from './cron/cron.module';
 import { ReportsModule } from './reports/reports.module';
 import { Controller, Get } from '@nestjs/common';
-
+import { DepositModule } from './deposit/deposit.module';
 @Controller()
 class HealthController {
   @Get()
@@ -31,6 +31,7 @@ class HealthController {
     LoanModule,
     CronModule,
     ReportsModule,
+    DepositModule
   ],
   controllers: [HealthController],
 })

@@ -1,0 +1,8 @@
+$kind: http-request
+name: 'Get Loan By Id'
+method: GET
+url: '{{baseUrl}}/api/v1/loans/{{loanId}}'
+order: 4000
+headers:
+  - key: Authorization
+    value: 'Bearer {{token}}'

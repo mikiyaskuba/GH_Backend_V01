@@ -1,0 +1,19 @@
+$kind: http-request
+name: 'Initiate Deposit 50K'
+description: 'Creates a deposit request, verifies the bank transaction, and posts to the ledger. Requires JWT auth.'
+url: '{{baseUrl}}/api/v1/deposits/initiate'
+method: POST
+headers:
+  - key: Authorization
+    value: 'Bearer {{accessToken}}'
+  - key: Content-Type
+    value: 'application/json'
+body:
+  type: json
+  content: |-
+    {
+      "amount": "50000.00",
+      "bankReference": "DH95NQNOVN_50K",
+      "bank": "telebirr"
+    }
+order: 1786300284096

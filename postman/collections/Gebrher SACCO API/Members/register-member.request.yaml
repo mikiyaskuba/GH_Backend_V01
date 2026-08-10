@@ -1,0 +1,21 @@
+$kind: http-request
+name: 'Register Member'
+method: POST
+url: '{{baseUrl}}/api/v1/members/register'
+order: 1000
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "firstName": "Abel",
+      "fatherName": "Bekele",
+      "grandFatherName": "Kassa",
+      "phoneNumber": "+251911223344",
+      "kebeleOrFaydaId": "KB-123456",
+      "isSingle": true,
+      "maritalStatusCertDate": "2026-01-15",
+      "referrerMemberCode": "MEM002"
+    }

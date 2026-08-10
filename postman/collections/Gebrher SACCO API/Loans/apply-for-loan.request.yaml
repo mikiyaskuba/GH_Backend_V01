@@ -1,0 +1,26 @@
+$kind: http-request
+name: 'Apply For Loan'
+method: POST
+url: '{{baseUrl}}/api/v1/loans/apply'
+order: 1000
+headers:
+  - key: Authorization
+    value: 'Bearer {{token}}'
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {
+      "memberCode": "MEM001",
+      "principalAmount": "10000",
+      "interestRate": "0.12",
+      "tenureMonths": 12,
+      "purpose": "Working capital",
+      "guarantors": [
+        {
+          "guarantorMemberId": "11111111-1111-1111-1111-111111111111",
+          "proposedLockAmount": "5000"
+        }
+      ]
+    }

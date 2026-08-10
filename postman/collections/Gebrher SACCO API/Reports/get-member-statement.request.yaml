@@ -1,0 +1,8 @@
+$kind: http-request
+name: 'Get Member Statement'
+method: GET
+url: '{{baseUrl}}/api/v1/reports/member-statement/{{memberCode}}'
+order: 3000
+headers:
+  - key: Authorization
+    value: 'Bearer {{token}}'

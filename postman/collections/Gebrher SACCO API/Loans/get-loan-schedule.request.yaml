@@ -1,0 +1,8 @@
+$kind: http-request
+name: 'Get Loan Schedule'
+method: GET
+url: '{{baseUrl}}/api/v1/loans/{{loanId}}/schedule'
+order: 5000
+headers:
+  - key: Authorization
+    value: 'Bearer {{token}}'

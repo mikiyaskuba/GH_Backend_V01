@@ -1,0 +1,8 @@
+$kind: http-request
+name: 'Get Member By Code'
+method: GET
+url: '{{baseUrl}}/api/v1/members/{{memberCode}}'
+order: 2000
+headers:
+  - key: Authorization
+    value: 'Bearer {{token}}'
