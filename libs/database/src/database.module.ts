@@ -13,6 +13,11 @@ import { ShareHoldingEntity } from './entities/share-holding.entity';
 import { DocumentAttachmentEntity } from './entities/document-attachment.entity';
 import { AuditLogEntity } from './entities/audit-log.entity';
 import { BankTransactionEntity } from './entities/bank-transaction.entity';
+import { ChartOfAccountEntity } from './entities/chart-of-account.entity';
+import { ReportConfigEntity } from './entities/report-config.entity';
+import { SmsTemplateEntity } from './entities/sms-template.entity';
+import { NotificationEntity } from './entities/notification.entity';
+import { InitialSchema1787002579318 } from './migrations/1787002579318-InitialSchema';
 
 const entities = [
   MemberEntity,
@@ -27,7 +32,21 @@ const entities = [
   DocumentAttachmentEntity,
   AuditLogEntity,
   BankTransactionEntity,
+  ChartOfAccountEntity,
+  ReportConfigEntity,
+  SmsTemplateEntity,
+  NotificationEntity,
 ];
+
+/**
+ * TypeORM migrations, auto-run on startup (Phase 0).
+ *
+ * `synchronize` is DISABLED; schema changes are applied exclusively through
+ * these migrations (migrationsRun: true). New migrations must be generated
+ * with the TypeORM CLI against `apps/api/typeorm-data-source.ts` and appended
+ * to this array.
+ */
+const migrations = [InitialSchema1787002579318];
 
 @Module({
   imports: [
@@ -36,16 +55,23 @@ const entities = [
       inject: [ConfigService],
       useFactory: (configService: ConfigService): TypeOrmModuleOptions => {
         const dbType = configService.get<string>('DB_TYPE', 'sqlite');
+        const synchronize = configService.get<boolean>('DB_SYNCHRONIZE', false);
         if (dbType === 'postgres') {
+          const password = configService.get<string>('DB_PASSWORD');
+          if (!password) {
+            throw new Error("Database password (DB_PASSWORD) is required in PostgreSQL mode.");
+          }
           return {
             type: 'postgres',
             host: configService.get<string>('DB_HOST', 'localhost'),
             port: configService.get<number>('DB_PORT', 5432),
             username: configService.get<string>('DB_USERNAME', 'gebrher_admin'),
-            password: configService.get<string>('DB_PASSWORD', 'GebrherSecure2026!'),
+            password,
             database: configService.get<string>('DB_DATABASE', 'gebrher_sacco_db'),
             entities,
-            synchronize: true,
+            migrations,
+            migrationsRun: true,
+            synchronize,
             logging: ['error', 'warn'],
           };
         }
@@ -53,7 +79,9 @@ const entities = [
           type: 'better-sqlite3',
           database: configService.get<string>('DB_DATABASE_FILE', 'gebrher_sacco.sqlite'),
           entities,
-          synchronize: true,
+          migrations,
+          migrationsRun: true,
+          synchronize,
           logging: ['error', 'warn'],
         };
       },

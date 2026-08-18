@@ -10,6 +10,8 @@ import {
   AccountType,
   LoanProductEntity,
   LoanProductType,
+  ChartOfAccountEntity,
+  ChartOfAccountType,
 } from '@app/database';
 import BigNumber from 'bignumber.js';
 
@@ -26,12 +28,15 @@ export class SeedService implements OnApplicationBootstrap {
     private readonly accountRepo: Repository<AccountEntity>,
     @InjectRepository(LoanProductEntity)
     private readonly productRepo: Repository<LoanProductEntity>,
+    @InjectRepository(ChartOfAccountEntity)
+    private readonly coaRepo: Repository<ChartOfAccountEntity>,
   ) {}
 
   async onApplicationBootstrap() {
     try {
       await this.seedSystemAccounts();
       await this.seedLoanProducts();
+      await this.seedChartOfAccounts();
       await this.seedDemoMembers();
     } catch (error) {
       this.logger.error('Failed to seed initial demo data:', error);
@@ -177,6 +182,44 @@ export class SeedService implements OnApplicationBootstrap {
     }
   }
 
+  private async seedChartOfAccounts() {
+    const accounts: Array<{
+      code: string;
+      name: string;
+      accountType: ChartOfAccountType;
+    }> = [
+      // Assets
+      { code: '1000', name: 'Cash & Bank', accountType: ChartOfAccountType.ASSET },
+      { code: '1100', name: 'Cash Drawer', accountType: ChartOfAccountType.ASSET },
+      { code: '1110', name: 'Bank – CBE', accountType: ChartOfAccountType.ASSET },
+      { code: '1120', name: 'Bank – Ahadu', accountType: ChartOfAccountType.ASSET },
+      { code: '1130', name: 'Bank – Waggagen', accountType: ChartOfAccountType.ASSET },
+      { code: '1200', name: 'Loan Receivable', accountType: ChartOfAccountType.ASSET },
+      // Liabilities
+      { code: '2000', name: 'Member Savings', accountType: ChartOfAccountType.LIABILITY },
+      { code: '2100', name: 'Tax Payable', accountType: ChartOfAccountType.LIABILITY },
+      { code: '2200', name: 'Insurance Fund', accountType: ChartOfAccountType.LIABILITY },
+      { code: '2300', name: 'Dividend Payable', accountType: ChartOfAccountType.LIABILITY },
+      // Equity
+      { code: '3000', name: 'Share Capital', accountType: ChartOfAccountType.EQUITY },
+      // Income
+      { code: '4000', name: 'Interest Income', accountType: ChartOfAccountType.INCOME },
+      { code: '4100', name: 'Service Fee Income', accountType: ChartOfAccountType.INCOME },
+      { code: '4200', name: 'Registration Fee Income', accountType: ChartOfAccountType.INCOME },
+      { code: '4300', name: 'Penalty Income', accountType: ChartOfAccountType.INCOME },
+      // Expense
+      { code: '5000', name: 'Interest Expense', accountType: ChartOfAccountType.EXPENSE },
+      { code: '5100', name: 'Administrative Expense', accountType: ChartOfAccountType.EXPENSE },
+    ];
+
+    for (const acc of accounts) {
+      const exists = await this.coaRepo.findOne({ where: { code: acc.code } });
+      if (!exists) {
+        await this.coaRepo.save(this.coaRepo.create({ ...acc, isActive: true, hasHistory: false }));
+      }
+    }
+  }
+
   private async seedDemoMembers() {
     const defaultPasswordHash = await bcrypt.hash('Password123!', SALT_ROUNDS);
     const adminPasswordHash = await bcrypt.hash('Admin123!', SALT_ROUNDS);
@@ -263,6 +306,18 @@ export class SeedService implements OnApplicationBootstrap {
         kebeleOrFaydaId: 'FAYDA-AUD-001',
         status: MemberStatus.ACTIVE,
         role: MemberRole.AUDITOR,
+        passwordHash: adminPasswordHash,
+        consecutiveSavingsMonths: 12,
+      },
+      {
+        memberCode: 'CHR-001',
+        firstName: 'Hanna',
+        fatherName: 'Tadesse',
+        grandFatherName: 'Committee',
+        phoneNumber: '+251911000007',
+        kebeleOrFaydaId: 'FAYDA-CHR-001',
+        status: MemberStatus.ACTIVE,
+        role: MemberRole.COMMITTEE_CHAIR,
         passwordHash: adminPasswordHash,
         consecutiveSavingsMonths: 12,
       },

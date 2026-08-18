@@ -38,6 +38,15 @@ export class ShareHoldingEntity {
   @Column({ type: 'boolean', default: false })
   isLockedForCollateral: boolean;
 
+  @Column({ type: 'boolean', default: false })
+  isRedeemed: boolean;
+
+  @Column({ nullable: true })
+  redeemedAt: Date | null;
+
+  @Column({ length: 100, nullable: true })
+  redeemedByUserId: string | null;
+
   @CreateDateColumn()
   createdAt: Date;
 

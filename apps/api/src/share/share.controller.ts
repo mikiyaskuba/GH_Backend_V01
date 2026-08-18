@@ -2,8 +2,10 @@ import {
   Controller,
   Post,
   Get,
+  Put,
   Body,
   Param,
+  Query,
   ValidationPipe,
   UsePipes,
   UseGuards,
@@ -86,5 +88,78 @@ export class ShareController {
   @ApiResponse({ status: 201, description: 'Dividend calculation result' })
   async calculateDividends(@Body() body: { totalProfitToDistribute: string | number }) {
     return this.shareService.calculateAnnualDividends(body.totalProfitToDistribute);
+  }
+
+  /**
+   * List all share holdings with filters (SS-013).
+   */
+  @Get()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(MemberRole.ADMIN, MemberRole.SYSTEM_ADMIN, MemberRole.MANAGER, MemberRole.ACCOUNTANT, MemberRole.AUDITOR, MemberRole.LOAN_OFFICER, MemberRole.CASHIER, MemberRole.STAFF)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'List share holdings with filters', description: 'SS-013.' })
+  @ApiResponse({ status: 200, description: 'Paginated share holding list' })
+  async listShares(
+    @Query('memberCode') memberCode?: string,
+    @Query('certificateNumber') certificateNumber?: string,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    return this.shareService.listShares({
+      memberCode,
+      certificateNumber,
+      dateFrom,
+      dateTo,
+      page: page ? parseInt(page, 10) : undefined,
+      pageSize: pageSize ? parseInt(pageSize, 10) : undefined,
+    });
+  }
+
+  /**
+   * Get a single share holding by id.
+   */
+  @Get(':id')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get a single share holding by id' })
+  @ApiResponse({ status: 200, description: 'Share holding detail' })
+  @ApiResponse({ status: 404, description: 'Share holding not found' })
+  async getShareHolding(@Param('id') id: string) {
+    return this.shareService.getShareHolding(id);
+  }
+
+  /**
+   * Printable digital share certificate (SS-009).
+   */
+  @Get(':id/certificate')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Generate digital share certificate data', description: 'SS-009.' })
+  @ApiResponse({ status: 200, description: 'Certificate data for printing' })
+  async getCertificate(@Param('id') id: string) {
+    return this.shareService.getCertificate(id);
+  }
+
+  /**
+   * Redeem a share holding (SC-UD-001, R-14).
+   */
+  @Put(':id/redeem')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(MemberRole.ADMIN, MemberRole.SYSTEM_ADMIN, MemberRole.MANAGER, MemberRole.ACCOUNTANT, MemberRole.STAFF)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Redeem a share holding',
+    description: 'SC-UD-001. Requires zero outstanding loan balance (R-14); posts reversal GL entry.',
+  })
+  @ApiResponse({ status: 200, description: 'Share holding redeemed' })
+  @ApiResponse({ status: 422, description: 'Outstanding loan balance > 0' })
+  @ApiResponse({ status: 409, description: 'Already redeemed' })
+  async redeemShares(
+    @Param('id') id: string,
+    @CurrentUser() currentUser: MemberEntity,
+  ) {
+    return this.shareService.redeemShares(id, { id: currentUser.id, role: currentUser.role });
   }
 }

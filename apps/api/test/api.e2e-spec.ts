@@ -170,6 +170,7 @@ describe('API E2E Tests', () => {
           phoneNumber: '+251911223344',
           kebeleOrFaydaId: 'FAY-100',
           isSingle: false,
+          password: 'SecurePassword123!',
         })
         .expect(201);
 

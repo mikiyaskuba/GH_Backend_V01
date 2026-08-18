@@ -62,8 +62,12 @@ describe('LoanController', () => {
       const dto: any = {};
       loanService.disburseLoan.mockResolvedValue({ id: 'loan-1', status: 'DISBURSED' });
 
-      const result = await controller.disburseLoan('loan-uuid-1', dto);
-      expect(loanService.disburseLoan).toHaveBeenCalledWith('loan-uuid-1', dto);
+      const currentUser: any = { id: 'accountant-1', role: MemberRole.ACCOUNTANT };
+      const result = await controller.disburseLoan('loan-uuid-1', dto, currentUser);
+      expect(loanService.disburseLoan).toHaveBeenCalledWith('loan-uuid-1', dto, {
+        id: currentUser.id,
+        role: currentUser.role,
+      });
       expect(result).toEqual({ id: 'loan-1', status: 'DISBURSED' });
     });
   });

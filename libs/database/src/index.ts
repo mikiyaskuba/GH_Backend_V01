@@ -13,3 +13,7 @@ export * from './entities/share-holding.entity';
 export * from './entities/document-attachment.entity';
 export * from './entities/audit-log.entity';
 export * from './entities/bank-transaction.entity';
+export * from './entities/chart-of-account.entity';
+export * from './entities/report-config.entity';
+export * from './entities/sms-template.entity';
+export * from './entities/notification.entity';

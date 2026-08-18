@@ -96,6 +96,22 @@ export class MemberEntity {
   @Column({ type: 'boolean', default: false })
   isTwoFactorEnabled: boolean;
 
+  @Column({ length: 6, nullable: true })
+  otpCode: string | null;
+
+  @Column({ nullable: true })
+  otpExpiresAt: Date | null;
+
+  /** Soft-delete marker (regulatory data retention — hard delete FORBIDDEN). */
+  @Column({ type: 'boolean', default: false })
+  isDeleted: boolean;
+
+  @Column({ nullable: true })
+  deletedAt: Date | null;
+
+  @Column({ length: 100, nullable: true })
+  deletedByUserId: string | null;
+
   @ManyToOne(() => MemberEntity, { nullable: true })
   @JoinColumn({ name: 'referred_by_member_id' })
   referredByMember: MemberEntity;

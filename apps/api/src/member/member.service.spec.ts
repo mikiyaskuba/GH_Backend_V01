@@ -1,8 +1,18 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { MemberEntity, AccountEntity, MemberStatus, AccountType } from '@app/database';
+import {
+  MemberEntity,
+  AccountEntity,
+  MemberStatus,
+  MemberRole,
+  AccountType,
+  ShareHoldingEntity,
+  DocumentAttachmentEntity,
+  AuditLogEntity,
+} from '@app/database';
+import { CoreLedgerService } from '@app/core-ledger';
 import { MemberService } from './member.service';
 import { RegisterMemberDto } from '../dto/register-member.dto';
 
@@ -61,6 +71,10 @@ describe('MemberService', () => {
         MemberService,
         { provide: getRepositoryToken(MemberEntity), useValue: memberRepo },
         { provide: getRepositoryToken(AccountEntity), useValue: accountRepo },
+        { provide: getRepositoryToken(ShareHoldingEntity), useValue: { find: jest.fn() } },
+        { provide: getRepositoryToken(DocumentAttachmentEntity), useValue: { find: jest.fn(), create: jest.fn((d) => d), save: jest.fn((d) => d) } },
+        { provide: getRepositoryToken(AuditLogEntity), useValue: { create: jest.fn((d) => d), save: jest.fn((d) => d) } },
+        { provide: CoreLedgerService, useValue: { getAccountBalance: jest.fn() } },
         { provide: DataSource, useValue: dataSource },
       ],
     }).compile();
@@ -92,7 +106,7 @@ describe('MemberService', () => {
       expect(queryRunner.commitTransaction).toHaveBeenCalled();
       expect(queryRunner.release).toHaveBeenCalled();
 
-      expect(result.member.memberCode).toBe('GEB-2026-0001');
+      expect(result.member.memberCode).toBe('2101-001');
       expect(result.accounts.length).toBe(2);
       expect(result.accounts[0].accountType).toBe(AccountType.SHARE_CAPITAL);
       expect(result.accounts[1].accountType).toBe(AccountType.REGULAR_SAVINGS);
@@ -129,6 +143,47 @@ describe('MemberService', () => {
 
       await expect(service.registerMember(singleDto)).rejects.toThrow(BadRequestException);
     });
+
+    it('should assign the requested staff role when provided', async () => {
+      memberRepo.findOne.mockResolvedValue(null);
+
+      const staffDto: RegisterMemberDto = {
+        ...validDto,
+        role: MemberRole.CASHIER,
+      };
+
+      const result = await service.registerMember(staffDto);
+
+      expect(queryRunner.manager.create).toHaveBeenCalledWith(
+        MemberEntity,
+        expect.objectContaining({ role: MemberRole.CASHIER }),
+      );
+      expect(result.member.role).toBe(MemberRole.CASHIER);
+    });
+
+    it('should default to MEMBER role when none is provided', async () => {
+      memberRepo.findOne.mockResolvedValue(null);
+
+      const result = await service.registerMember(validDto);
+
+      expect(queryRunner.manager.create).toHaveBeenCalledWith(
+        MemberEntity,
+        expect.objectContaining({ role: MemberRole.MEMBER }),
+      );
+      expect(result.member.role).toBe(MemberRole.MEMBER);
+    });
+
+    it('should reject self-assigning SYSTEM_ADMIN', async () => {
+      memberRepo.findOne.mockResolvedValue(null);
+
+      const adminDto: RegisterMemberDto = {
+        ...validDto,
+        role: MemberRole.SYSTEM_ADMIN,
+      };
+
+      await expect(service.registerMember(adminDto)).rejects.toThrow(BadRequestException);
+      expect(queryRunner.connect).not.toHaveBeenCalled();
+    });
   });
 
   describe('getMemberByCode', () => {
@@ -144,10 +199,10 @@ describe('MemberService', () => {
       expect(result).toEqual(mockMember);
     });
 
-    it('should throw BadRequestException when member is not found', async () => {
+    it('should throw NotFoundException when member is not found', async () => {
       memberRepo.findOne.mockResolvedValue(null);
 
-      await expect(service.getMemberByCode('UNKNOWN')).rejects.toThrow(BadRequestException);
+      await expect(service.getMemberByCode('UNKNOWN')).rejects.toThrow(NotFoundException);
     });
   });
 });

@@ -31,4 +31,10 @@ export class DepositDto {
   @IsOptional()
   @IsString()
   referenceId?: string;
+
+  /** Staff-only: member receiving this deposit. Members may deposit only to themselves. */
+  @ApiPropertyOptional({ example: '2101-001' })
+  @IsOptional()
+  @IsString()
+  memberCode?: string;
 }

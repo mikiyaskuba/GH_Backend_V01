@@ -3,6 +3,7 @@ import {
   BadRequestException,
   NotFoundException,
   ConflictException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
@@ -18,6 +19,9 @@ import {
   LoanApplicationEntity,
   LoanScheduleEntity,
   GuarantorAllocationEntity,
+  LoanProductEntity,
+  JournalEntryEntity,
+  LedgerPostingEntity,
 } from '@app/database';
 import { CoreLedgerService } from '@app/core-ledger';
 import { LoanEligibilityService, GuarantorRulesService } from '@app/business-rules';
@@ -40,6 +44,10 @@ export class LoanService {
     private readonly memberRepo: Repository<MemberEntity>,
     @InjectRepository(AccountEntity)
     private readonly accountRepo: Repository<AccountEntity>,
+    @InjectRepository(LoanProductEntity)
+    private readonly productRepo: Repository<LoanProductEntity>,
+    @InjectRepository(JournalEntryEntity)
+    private readonly journalRepo: Repository<JournalEntryEntity>,
     private readonly dataSource: DataSource,
     private readonly coreLedger: CoreLedgerService,
     private readonly loanEligibilityService: LoanEligibilityService,
@@ -363,7 +371,11 @@ export class LoanService {
    * double-entry ledger posting all happen in a single DB transaction.
    * A failure at the ledger step rolls back the schedule — no partial state.
    */
-  async disburseLoan(loanId: string, _dto: ApproveLoanDto): Promise<LoanApplicationEntity> {
+  async disburseLoan(
+    loanId: string,
+    _dto: ApproveLoanDto,
+    currentUser?: { id: string; role: string },
+  ): Promise<LoanApplicationEntity> {
     const loan = await this.loanAppRepo.findOne({
       where: { id: loanId },
       relations: { member: true },
@@ -372,6 +384,18 @@ export class LoanService {
     if (loan.status !== LoanStatus.SUBMITTED && loan.status !== LoanStatus.APPROVED) {
       throw new ConflictException(
         `Loan is ${loan.status}; must be SUBMITTED or APPROVED to disburse.`,
+      );
+    }
+
+    // Separation of Duties: Approver cannot disburse the same loan (spec §6)
+    if (
+      currentUser &&
+      loan.approvedByUserId &&
+      loan.approvedByUserId === currentUser.id &&
+      currentUser.role !== 'SYSTEM_ADMIN'
+    ) {
+      throw new ForbiddenException(
+        'Separation of Duties violation: The officer who approved this loan cannot also disburse it.',
       );
     }
 
@@ -783,10 +807,84 @@ export class LoanService {
     };
   }
 
+  /**
+   * GET /loans/:id/repay-quote — repayment breakdown for the next payment.
+   *
+   * Covers every unpaid / partially-paid installment, split into principal and
+   * interest using the same proportional ratio the repayment posting applies.
+   * Overdue installments accrue a one-time 2% penalty on the outstanding amount
+   * (PENALTY_INCOME); the penalty line is informational — the repay endpoint
+   * currently posts principal and interest to the ledger only.
+   */
+  async getRepaymentQuote(loanId: string) {
+    const loan = await this.getLoanById(loanId);
+    if (loan.status !== LoanStatus.DISBURSED) {
+      throw new BadRequestException(
+        'A repayment quote is only available for disbursed loans.',
+      );
+    }
+
+    const installments = await this.scheduleRepo.find({
+      where: { loanApplication: { id: loanId } },
+      order: { installmentNumber: 'ASC' },
+    });
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    let principalDue = new BigNumber(0);
+    let interestDue = new BigNumber(0);
+    let penaltyDue = new BigNumber(0);
+    let overdueCount = 0;
+
+    for (const installment of installments) {
+      if (installment.status === LoanScheduleStatus.PAID) continue;
+
+      const outstanding = new BigNumber(installment.totalDue).minus(
+        new BigNumber(installment.paidAmount),
+      );
+      if (outstanding.isLessThanOrEqualTo(0)) continue;
+
+      const installmentTotal = new BigNumber(installment.totalDue);
+      const interestRatio = installmentTotal.isZero()
+        ? new BigNumber(0)
+        : new BigNumber(installment.interestDue).dividedBy(installmentTotal);
+      principalDue = principalDue.plus(outstanding.times(new BigNumber(1).minus(interestRatio)));
+      interestDue = interestDue.plus(outstanding.times(interestRatio));
+
+      const dueDate = new Date(installment.dueDate);
+      dueDate.setHours(0, 0, 0, 0);
+      if (dueDate.getTime() < today.getTime()) {
+        // One-time 2% penalty on the overdue outstanding amount
+        penaltyDue = penaltyDue.plus(outstanding.times('0.02'));
+        overdueCount++;
+      }
+    }
+
+    const totalDue = principalDue.plus(interestDue).plus(penaltyDue);
+
+    return {
+      loanId,
+      memberCode: loan.member.memberCode,
+      generatedAt: new Date().toISOString(),
+      overdueInstallments: overdueCount,
+      breakdown: {
+        principalDue: principalDue.toFixed(4),
+        interestDue: interestDue.toFixed(4),
+        penaltyDue: penaltyDue.toFixed(4),
+        totalDue: totalDue.toFixed(4),
+      },
+      policy: {
+        penaltyRate: '0.02',
+        note: 'Penalty is a one-time 2% charge on overdue outstanding amounts and is informational only.',
+      },
+    };
+  }
+
   async getLoanById(loanId: string): Promise<LoanApplicationEntity> {
     const loan = await this.loanAppRepo.findOne({
       where: { id: loanId },
-      relations: { member: true },
+      relations: { member: true, product: true },
     });
     if (!loan) throw new NotFoundException(`Loan ${loanId} not found.`);
     return loan;
@@ -798,5 +896,365 @@ export class LoanService {
       order: { installmentNumber: 'ASC' },
       relations: { loanApplication: true },
     });
+  }
+
+  // ─── Loan workflow stage (SS-022) ─────────────────────────────────────────
+
+  /**
+   * PUT /loans/applications/:id/stage
+   *
+   * Advances the 6-stage workflow: Application → DocCheck → Eligibility →
+   * Appraisal → Approval → Disbursement. Disbursement is handled by the
+   * dedicated POST /loans/:id/disburse endpoint (GL + amortization).
+   *
+   * Role gates (separation of duties):
+   *  - DocCheck (VERIFIED):     LOAN_OFFICER / MANAGER / ADMIN / STAFF
+   *  - Appraisal (APPRAISED):   LOAN_OFFICER / MANAGER / ADMIN
+   *  - Approval (APPROVED):     MANAGER / COMMITTEE_CHAIR / ADMIN (approval roles)
+   *  - Rejection (REJECTED):    LOAN_OFFICER / MANAGER / ADMIN
+   */
+  async advanceStage(
+    loanId: string,
+    dto: {
+      newStage: LoanStatus;
+      comments?: string;
+      approvedAmount?: string;
+    },
+    currentUser: { id: string; role: string },
+  ): Promise<LoanApplicationEntity> {
+    const loan = await this.loanAppRepo.findOne({
+      where: { id: loanId },
+      relations: { member: true, product: true },
+    });
+    if (!loan) throw new NotFoundException(`Loan ${loanId} not found.`);
+
+    const target = dto.newStage;
+    const order = [
+      LoanStatus.SUBMITTED,
+      LoanStatus.VERIFIED,
+      LoanStatus.APPRAISED,
+      LoanStatus.APPROVED,
+      LoanStatus.DISBURSED,
+    ];
+    const currentIdx = order.indexOf(loan.status);
+    const targetIdx = order.indexOf(target);
+
+    if (target === LoanStatus.DISBURSED) {
+      throw new BadRequestException(
+        'Disbursement must be processed via POST /loans/:id/disburse (generates amortization + GL posting).',
+      );
+    }
+    if (target === LoanStatus.REJECTED) {
+      if (![LoanStatus.SUBMITTED, LoanStatus.VERIFIED, LoanStatus.APPRAISED].includes(loan.status)) {
+        throw new BadRequestException(`A ${loan.status} loan cannot be rejected.`);
+      }
+      loan.status = LoanStatus.REJECTED;
+      loan.appraisalNote = dto.comments ?? 'Rejected';
+      loan.appraisedByUserId = currentUser.id;
+      loan.appraisedAt = new Date();
+      return this.loanAppRepo.save(loan);
+    }
+
+    if (currentIdx === -1 || targetIdx === -1 || targetIdx !== currentIdx + 1) {
+      throw new BadRequestException(
+        `Invalid stage transition ${loan.status} → ${target}. Must advance one stage at a time.`,
+      );
+    }
+
+    // Role gates per stage
+    if (target === LoanStatus.VERIFIED) {
+      this.requireRole(currentUser.role, ['LOAN_OFFICER', 'MANAGER', 'ADMIN', 'SYSTEM_ADMIN', 'STAFF']);
+    } else if (target === LoanStatus.APPRAISED) {
+      this.requireRole(currentUser.role, ['LOAN_OFFICER', 'MANAGER', 'ADMIN', 'SYSTEM_ADMIN']);
+    } else if (target === LoanStatus.APPROVED) {
+      this.requireRole(currentUser.role, ['MANAGER', 'COMMITTEE_CHAIR', 'ADMIN', 'SYSTEM_ADMIN']);
+    }
+
+    loan.status = target;
+
+    if (target === LoanStatus.APPRAISED) {
+      loan.appraisalNote = dto.comments ?? loan.appraisalNote;
+      loan.appraisedByUserId = currentUser.id;
+      loan.appraisedAt = new Date();
+    }
+    if (target === LoanStatus.APPROVED) {
+      // Separation of Duties: Applicant cannot approve their own loan
+      if (loan.member && loan.member.id === currentUser.id) {
+        throw new ForbiddenException(
+          'Separation of Duties violation: A member cannot approve their own loan application.',
+        );
+      }
+      // Separation of Duties: Appraising officer cannot also be the final approving authority
+      if (
+        loan.appraisedByUserId &&
+        loan.appraisedByUserId === currentUser.id &&
+        currentUser.role !== 'SYSTEM_ADMIN'
+      ) {
+        throw new ForbiddenException(
+          'Separation of Duties violation: The officer who appraised this loan cannot also approve it.',
+        );
+      }
+
+      loan.approvalNote = dto.comments ?? loan.approvalNote;
+      loan.approvedByUserId = currentUser.id;
+      loan.approvedAt = new Date();
+
+      // Approval may adjust the final amount (SS-022). Recompute interest by term.
+      if (dto.approvedAmount) {
+        const amount = new BigNumber(dto.approvedAmount);
+        if (amount.isLessThanOrEqualTo(0)) {
+          throw new BadRequestException('Approved amount must be greater than zero.');
+        }
+        loan.principalAmount = amount;
+      }
+      const tenureYears = Math.ceil(loan.tenureMonths / 12);
+      const rateMap: Record<number, number> = {
+        1: 0.12, 2: 0.13, 3: 0.14, 4: 0.14, 5: 0.15, 6: 0.16, 7: 0.16, 8: 0.17, 9: 0.17,
+      };
+      loan.interestRate = new BigNumber(rateMap[tenureYears] ?? 0.14);
+    }
+
+    return this.loanAppRepo.save(loan);
+  }
+
+  private requireRole(role: string, allowed: string[]): void {
+    if (!allowed.includes(role)) {
+      throw new BadRequestException(
+        `Role ${role} is not authorized for this stage. Required: ${allowed.join(', ')}.`,
+      );
+    }
+  }
+
+  // ─── Portfolio / PAR / overdue (SS-029, SS-036, SS-037) ───────────────────
+
+  /**
+   * GET /loans — paginated portfolio list with filters.
+   */
+  async listLoans(params: {
+    status?: LoanStatus;
+    productType?: string;
+    memberCode?: string;
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  }) {
+    const qb = this.loanAppRepo
+      .createQueryBuilder('loan')
+      .leftJoinAndSelect('loan.member', 'member')
+      .leftJoinAndSelect('loan.product', 'product')
+      .orderBy('loan.createdAt', 'DESC');
+
+    if (params.status) {
+      qb.andWhere('loan.status = :status', { status: params.status });
+    }
+    if (params.productType) {
+      qb.andWhere('product.productType = :productType', { productType: params.productType });
+    }
+    if (params.memberCode) {
+      qb.andWhere('member.memberCode = :memberCode', { memberCode: params.memberCode });
+    }
+    if (params.search) {
+      const s = `%${params.search}%`;
+      qb.andWhere(
+        '(member.memberCode LIKE :s OR LOWER(member.firstName) LIKE LOWER(:s) OR member.phoneNumber LIKE :s)',
+        { s },
+      );
+    }
+
+    const page = Math.max(1, params.page ?? 1);
+    const pageSize = Math.min(200, Math.max(1, params.pageSize ?? 50));
+    const [rows, total] = await qb
+      .skip((page - 1) * pageSize)
+      .take(pageSize)
+      .getManyAndCount();
+
+    return { page, pageSize, total, loans: rows };
+  }
+
+  /**
+   * GET /loans/par-metrics — Portfolio-at-Risk at 30/60/90/180 day thresholds
+   * (SS-036). PAR% = outstanding balance of loans with overdue days > threshold
+   * ÷ total outstanding balance of the DISBURSED portfolio.
+   */
+  async getParMetrics() {
+    const loans = await this.loanAppRepo.find({
+      where: { status: LoanStatus.DISBURSED },
+      relations: { member: true },
+    });
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    let totalOutstanding = new BigNumber(0);
+    const loanOverdue = await Promise.all(
+      loans.map(async (loan) => {
+        const schedule = await this.scheduleRepo.find({
+          where: { loanApplication: { id: loan.id } },
+          order: { installmentNumber: 'ASC' },
+        });
+        const outstanding = schedule.reduce(
+          (sum, i) => sum.plus(new BigNumber(i.totalDue).minus(new BigNumber(i.paidAmount))),
+          new BigNumber(0),
+        );
+        totalOutstanding = totalOutstanding.plus(outstanding);
+
+        // Days overdue = days past the earliest unpaid installment's due date
+        const unpaid = schedule.filter((i) => i.status !== LoanScheduleStatus.PAID);
+        let overdueDays = 0;
+        if (unpaid.length > 0) {
+          const earliestDue = new Date(unpaid[0].dueDate);
+          earliestDue.setHours(0, 0, 0, 0);
+          const diff = Math.floor((today.getTime() - earliestDue.getTime()) / 86400000);
+          overdueDays = Math.max(0, diff);
+        }
+        return { loan, outstanding, overdueDays };
+      }),
+    );
+
+    const thresholds = [30, 60, 90, 180];
+    const par = thresholds.map((days) => {
+      const atRisk = loanOverdue
+        .filter((l) => l.overdueDays > days)
+        .reduce((sum, l) => sum.plus(l.outstanding), new BigNumber(0));
+      const percentage = totalOutstanding.isZero()
+        ? 0
+        : atRisk.dividedBy(totalOutstanding).times(100);
+      return { thresholdDays: days, parAmount: atRisk.toFixed(4), parPercentage: percentage.toFixed(2) };
+    });
+
+    return {
+      generatedAt: new Date().toISOString(),
+      totalDisbursedLoans: loans.length,
+      totalOutstanding: totalOutstanding.toFixed(4),
+      par: par,
+      portfolioQuality: totalOutstanding.isZero()
+        ? 'N/A'
+        : par[0].parPercentage <= '5'
+          ? 'HEALTHY'
+          : par[0].parPercentage <= '10'
+            ? 'WATCH'
+            : 'AT_RISK',
+    };
+  }
+
+  /**
+   * GET /loans/overdue — overdue loans with borrower contact info (SS-037).
+   */
+  async getOverdueLoans(params: { daysThreshold?: number }) {
+    const threshold = Math.max(1, params.daysThreshold ?? 30);
+    const loans = await this.loanAppRepo.find({
+      where: { status: LoanStatus.DISBURSED },
+      relations: { member: true, product: true },
+    });
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    const overdue: Array<Record<string, unknown>> = [];
+    for (const loan of loans) {
+      const schedule = await this.scheduleRepo.find({
+        where: { loanApplication: { id: loan.id } },
+        order: { installmentNumber: 'ASC' },
+      });
+      const unpaid = schedule.filter((i) => i.status !== LoanScheduleStatus.PAID);
+      if (unpaid.length === 0) continue;
+
+      const earliestDue = new Date(unpaid[0].dueDate);
+      earliestDue.setHours(0, 0, 0, 0);
+      const overdueDays = Math.max(0, Math.floor((today.getTime() - earliestDue.getTime()) / 86400000));
+      if (overdueDays < threshold) continue;
+
+      const amountDue = unpaid.reduce(
+        (sum, i) => sum.plus(new BigNumber(i.totalDue).minus(new BigNumber(i.paidAmount))),
+        new BigNumber(0),
+      );
+      const outstanding = schedule.reduce(
+        (sum, i) => sum.plus(new BigNumber(i.totalDue).minus(new BigNumber(i.paidAmount))),
+        new BigNumber(0),
+      );
+
+      overdue.push({
+        loanId: loan.id,
+        loanAccountNumber: `LN-${loan.member.memberCode}-${loan.id.slice(0, 6)}`,
+        productType: loan.product?.productType ?? null,
+        principalAmount: new BigNumber(loan.principalAmount).toFixed(4),
+        outstandingBalance: outstanding.toFixed(4),
+        amountDue: amountDue.toFixed(4),
+        overdueDays,
+        earliestDueDate: unpaid[0].dueDate,
+        borrower: {
+          memberCode: loan.member.memberCode,
+          fullName: `${loan.member.firstName} ${loan.member.fatherName} ${loan.member.grandFatherName}`,
+          phoneNumber: loan.member.phoneNumber,
+        },
+      });
+    }
+
+    overdue.sort((a, b) => (b.overdueDays as number) - (a.overdueDays as number));
+    return {
+      generatedAt: new Date().toISOString(),
+      thresholdDays: threshold,
+      totalOverdueLoans: overdue.length,
+      loans: overdue,
+    };
+  }
+
+  /**
+   * GET /loans/:id/repayments — payment history derived from immutable journal
+   * entries (referenceId prefix LOAN-REPAY-{loanId}).
+   */
+  async getRepaymentHistory(loanId: string) {
+    const loan = await this.getLoanById(loanId);
+
+    const journals = await this.journalRepo
+      .createQueryBuilder('journal')
+      .leftJoinAndSelect('journal.postings', 'posting')
+      .leftJoinAndSelect('posting.account', 'account')
+      .where('journal.referenceId LIKE :prefix', { prefix: `LOAN-REPAY-${loanId}%` })
+      .orderBy('journal.createdAt', 'ASC')
+      .getMany();
+
+    const payments = journals.map((journal) => {
+      let principal = new BigNumber(0);
+      let interest = new BigNumber(0);
+      let total = new BigNumber(0);
+      for (const posting of journal.postings) {
+        if (posting.account.accountType === AccountType.LOAN_RECEIVABLE) {
+          principal = principal.plus(posting.amount);
+        } else if (posting.account.accountType === AccountType.INTEREST_INCOME) {
+          interest = interest.plus(posting.amount);
+        }
+      }
+      total = principal.plus(interest);
+      return {
+        referenceId: journal.referenceId,
+        paymentDate: journal.createdAt,
+        narration: journal.narration,
+        principalPaid: principal.toFixed(4),
+        interestPaid: interest.toFixed(4),
+        totalPaid: total.toFixed(4),
+      };
+    });
+
+    const totals = payments.reduce(
+      (acc, p) => {
+        acc.principal = acc.principal.plus(p.principalPaid);
+        acc.interest = acc.interest.plus(p.interestPaid);
+        acc.total = acc.total.plus(p.totalPaid);
+        return acc;
+      },
+      { principal: new BigNumber(0), interest: new BigNumber(0), total: new BigNumber(0) },
+    );
+
+    return {
+      loanId,
+      memberCode: loan.member.memberCode,
+      payments,
+      totals: {
+        principalPaid: totals.principal.toFixed(4),
+        interestPaid: totals.interest.toFixed(4),
+        totalPaid: totals.total.toFixed(4),
+      },
+    };
   }
 }

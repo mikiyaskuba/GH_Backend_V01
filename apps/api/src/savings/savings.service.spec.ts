@@ -1,9 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException, UnprocessableEntityException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import BigNumber from 'bignumber.js';
-import { MemberEntity, AccountEntity, AccountType } from '@app/database';
+import { MemberEntity, AccountEntity, AccountType, ShareHoldingEntity, LedgerPostingEntity } from '@app/database';
 import { CoreLedgerService } from '@app/core-ledger';
 import { SavingsService } from './savings.service';
 
@@ -12,6 +12,7 @@ describe('SavingsService', () => {
   let memberRepo: any;
   let accountRepo: any;
   let coreLedger: any;
+  let dataSourceMock: any;
 
   const mockMember: Partial<MemberEntity> = {
     id: 'member-1',
@@ -43,6 +44,15 @@ describe('SavingsService', () => {
         createdAt: new Date('2026-08-16T00:00:00.000Z'),
       }),
       getAccountBalance: jest.fn().mockResolvedValue(new BigNumber('1000.0000')),
+      getAccountBalanceWithManager: jest.fn().mockResolvedValue(new BigNumber('0.0000')),
+      postTransactionWithManager: jest.fn().mockResolvedValue({
+        referenceId: 'SAV-WITHDRAW-1',
+      }),
+    };
+
+    dataSourceMock = {
+      driver: { options: { type: 'postgres' } },
+      createQueryRunner: jest.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -50,7 +60,9 @@ describe('SavingsService', () => {
         SavingsService,
         { provide: getRepositoryToken(MemberEntity), useValue: memberRepo },
         { provide: getRepositoryToken(AccountEntity), useValue: accountRepo },
-        { provide: DataSource, useValue: { driver: { options: { type: 'postgres' } } } },
+        { provide: getRepositoryToken(ShareHoldingEntity), useValue: { find: jest.fn() } },
+        { provide: getRepositoryToken(LedgerPostingEntity), useValue: { createQueryBuilder: jest.fn() } },
+        { provide: DataSource, useValue: dataSourceMock },
         { provide: CoreLedgerService, useValue: coreLedger },
       ],
     }).compile();
@@ -143,6 +155,69 @@ describe('SavingsService', () => {
           referenceId: 'DEP-TEST-1',
         }),
       ).rejects.toThrow(ConflictException);
+    });
+  });
+
+  describe('withdraw', () => {
+    const queryRunner = () => ({
+      connect: jest.fn().mockResolvedValue(undefined),
+      startTransaction: jest.fn().mockResolvedValue(undefined),
+      commitTransaction: jest.fn().mockResolvedValue(undefined),
+      rollbackTransaction: jest.fn().mockResolvedValue(undefined),
+      release: jest.fn().mockResolvedValue(undefined),
+      manager: {},
+    });
+
+    it('rejects a withdrawal that would drive the cash drawer balance below zero (422)', async () => {
+      // getAccount -> savings account; cash drawer lookup -> drawer holding 500 ETB
+      accountRepo.findOne
+        .mockResolvedValueOnce(savingsAccount)
+        .mockResolvedValueOnce({ id: 'drawer-1', accountType: AccountType.CASH_DRAWER });
+      coreLedger.getAccountBalance.mockResolvedValue(new BigNumber('1000.0000'));
+      // Ledger convention: asset cash drawer holds a NEGATIVE (debit) balance
+      coreLedger.getAccountBalanceWithManager.mockResolvedValue(new BigNumber('-500.0000'));
+      dataSourceMock.createQueryRunner.mockReturnValue(queryRunner());
+
+      await expect(
+        service.withdraw('acc-1', { amount: '1000', reason: 'Membership exit refund' }),
+      ).rejects.toThrow(UnprocessableEntityException);
+      expect(coreLedger.postTransactionWithManager).not.toHaveBeenCalled();
+    });
+
+    it('posts the withdrawal when the cash drawer holds sufficient funds', async () => {
+      accountRepo.findOne
+        .mockResolvedValueOnce(savingsAccount)
+        .mockResolvedValueOnce({ id: 'drawer-1', accountType: AccountType.CASH_DRAWER });
+      coreLedger.getAccountBalance.mockResolvedValue(new BigNumber('1000.0000'));
+      coreLedger.getAccountBalanceWithManager.mockResolvedValue(new BigNumber('-2000.0000'));
+      coreLedger.postTransactionWithManager.mockResolvedValue({ referenceId: 'SAV-WITHDRAW-1' });
+      dataSourceMock.createQueryRunner.mockReturnValue(queryRunner());
+
+      const result = await service.withdraw('acc-1', {
+        amount: '1000',
+        reason: 'Membership exit refund',
+      });
+
+      expect(coreLedger.postTransactionWithManager).toHaveBeenCalledWith(
+        expect.objectContaining({
+          postings: [
+            { accountId: 'acc-1', amount: new BigNumber('-1000') },
+            { accountId: 'drawer-1', amount: new BigNumber('1000') },
+          ],
+        }),
+        expect.anything(),
+      );
+      expect(result.withdrawn).toBe('1000.0000');
+    });
+
+    it('fails fast when no cash drawer account is configured', async () => {
+      accountRepo.findOne.mockResolvedValueOnce(savingsAccount).mockResolvedValueOnce(null);
+      coreLedger.getAccountBalance.mockResolvedValue(new BigNumber('1000.0000'));
+      dataSourceMock.createQueryRunner.mockReturnValue(queryRunner());
+
+      await expect(
+        service.withdraw('acc-1', { amount: '1000', reason: 'Membership exit refund' }),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 });

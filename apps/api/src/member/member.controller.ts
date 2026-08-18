@@ -2,6 +2,8 @@ import {
   Controller,
   Post,
   Get,
+  Put,
+  Delete,
   Body,
   Param,
   Query,
@@ -81,6 +83,23 @@ export class MemberController {
     @Query('search') search?: string,
   ) {
     return this.memberService.getAllMembers({ status, role, search });
+  }
+
+  /**
+   * Fetch the authenticated member's own profile with a role-safe dashboard
+   * summary (Phase 1). Declared before @Get(':code') so the static path wins.
+   */
+  @Get('me')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Get the authenticated member\'s profile + dashboard summary',
+    description:
+      'Returns the signed-in member\'s profile plus a ledger-derived summary: share count, share value, regular savings balance, active loan balance, and max loan capacity.',
+  })
+  @ApiResponse({ status: 200, description: 'Member profile and dashboard summary' })
+  async getMe(@CurrentUser() currentUser: MemberEntity) {
+    return this.memberService.getMyProfileSummary(currentUser.id);
   }
 
   /**
@@ -184,5 +203,64 @@ export class MemberController {
   @ApiResponse({ status: 201, description: 'Member exit processed' })
   async processExit(@Param('code') code: string) {
     return this.memberService.processMemberExit(code);
+  }
+
+  /**
+   * Update member profile and / or lifecycle status (MM-U-001, SS-004/SS-005).
+   */
+  @Put(':code')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(MemberRole.ADMIN, MemberRole.SYSTEM_ADMIN, MemberRole.MANAGER, MemberRole.COMMITTEE_CHAIR, MemberRole.STAFF)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Update a member profile and / or lifecycle status',
+    description: 'MM-U-001. Immutable fields are rejected; status transitions are validated and audit-logged.',
+  })
+  @ApiResponse({ status: 200, description: 'Member updated with audit trail' })
+  @ApiResponse({ status: 400, description: 'Invalid status transition or immutable field change' })
+  @ApiResponse({ status: 409, description: 'Duplicate phone number' })
+  @ApiResponse({ status: 404, description: 'Member not found' })
+  async updateMember(
+    @Param('code') code: string,
+    @Body()
+    body: {
+      firstName?: string;
+      fatherName?: string;
+      grandFatherName?: string;
+      phoneNumber?: string;
+      employerName?: string;
+      employerAddress?: string;
+      businessLicenseNumber?: string;
+      spouseFullName?: string;
+      spousePhoneNumber?: string;
+      spouseConsentVerified?: boolean;
+      status?: MemberStatus;
+      statusReason?: string;
+    },
+    @CurrentUser() currentUser: MemberEntity,
+  ) {
+    return this.memberService.updateMember(code, body, { id: currentUser.id, role: currentUser.role });
+  }
+
+  /**
+   * Soft-delete a member (MM-D-001). Member must be in EXITED status with no
+   * active relationships. Hard delete is FORBIDDEN (10-year data retention).
+   */
+  @Delete(':code')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(MemberRole.ADMIN, MemberRole.SYSTEM_ADMIN, MemberRole.MANAGER)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Soft-delete a member',
+    description: 'MM-D-001. Requires EXITED status and zero outstanding relationships. Hard delete FORBIDDEN.',
+  })
+  @ApiResponse({ status: 200, description: 'Member soft-deleted' })
+  @ApiResponse({ status: 409, description: 'Member has active relationships' })
+  @ApiResponse({ status: 422, description: 'Member not in EXITED status' })
+  async deleteMember(
+    @Param('code') code: string,
+    @CurrentUser() currentUser: MemberEntity,
+  ) {
+    return this.memberService.softDeleteMember(code, { id: currentUser.id, role: currentUser.role });
   }
 }

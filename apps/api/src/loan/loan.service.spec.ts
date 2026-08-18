@@ -11,6 +11,8 @@ import {
   AccountEntity,
   LoanStatus,
   AccountType,
+  LoanProductEntity,
+  JournalEntryEntity,
 } from '@app/database';
 import { CoreLedgerService } from '@app/core-ledger';
 import { LoanEligibilityService, GuarantorRulesService } from '@app/business-rules';
@@ -75,6 +77,8 @@ describe('LoanService', () => {
         { provide: getRepositoryToken(GuarantorAllocationEntity), useValue: guarantorAllocRepo },
         { provide: getRepositoryToken(MemberEntity), useValue: memberRepo },
         { provide: getRepositoryToken(AccountEntity), useValue: accountRepo },
+        { provide: getRepositoryToken(LoanProductEntity), useValue: { findOne: jest.fn() } },
+        { provide: getRepositoryToken(JournalEntryEntity), useValue: { createQueryBuilder: jest.fn() } },
         { provide: DataSource, useValue: dataSource },
         { provide: CoreLedgerService, useValue: coreLedger },
         { provide: LoanEligibilityService, useValue: loanEligibilityService },

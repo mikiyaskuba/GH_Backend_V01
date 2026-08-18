@@ -9,6 +9,9 @@ import {
   JournalEntryEntity,
   LedgerPostingEntity,
   AccountType,
+  LoanApplicationEntity,
+  LoanScheduleEntity,
+  ReportConfigEntity,
 } from '@app/database';
 import { CoreLedgerService } from '@app/core-ledger';
 import { ReportsService } from './reports.service';
@@ -44,6 +47,9 @@ describe('ReportsService', () => {
         { provide: getRepositoryToken(MemberEntity), useValue: memberRepo },
         { provide: getRepositoryToken(JournalEntryEntity), useValue: journalRepo },
         { provide: getRepositoryToken(LedgerPostingEntity), useValue: postingRepo },
+        { provide: getRepositoryToken(LoanApplicationEntity), useValue: { find: jest.fn() } },
+        { provide: getRepositoryToken(LoanScheduleEntity), useValue: { find: jest.fn() } },
+        { provide: getRepositoryToken(ReportConfigEntity), useValue: { find: jest.fn(), save: jest.fn(), findOne: jest.fn(), create: jest.fn((d) => d) } },
         { provide: CoreLedgerService, useValue: coreLedger },
         { provide: DataSource, useValue: dataSource },
       ],

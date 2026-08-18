@@ -1,6 +1,6 @@
-import { IsString, IsNotEmpty, IsPhoneNumber, IsOptional, IsDateString, IsBoolean, IsEnum } from 'class-validator';
+import { IsString, IsNotEmpty, IsPhoneNumber, IsOptional, IsDateString, IsBoolean, IsEnum, MinLength, Matches } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { EmploymentType } from '@app/database';
+import { EmploymentType, MemberRole } from '@app/database';
 
 export class RegisterMemberDto {
   @ApiProperty({ description: 'Member first name', example: 'Abebe' })
@@ -18,7 +18,7 @@ export class RegisterMemberDto {
   @IsNotEmpty()
   grandFatherName: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     description: 'Phone number in Ethiopian format',
     example: '+251911223344',
   })
@@ -29,6 +29,7 @@ export class RegisterMemberDto {
     description: 'Kebele ID or Fayda ID number',
     example: 'KEB-012345',
   })
+  @IsOptional()
   @IsString()
   @IsNotEmpty()
   kebeleOrFaydaId: string;
@@ -116,11 +117,25 @@ export class RegisterMemberDto {
   @IsString()
   referrerMemberCode?: string;
 
+  @ApiProperty({
+    description: 'Initial password. Must contain uppercase, lowercase, number, and special character.',
+    example: 'SecurePassword123!',
+  })
+  @IsString()
+  @MinLength(8)
+  @Matches(/[a-z]/)
+  @Matches(/[A-Z]/)
+  @Matches(/\d/)
+  @Matches(/[^A-Za-z0-9]/)
+  password?: string;
+
   @ApiPropertyOptional({
-    description: 'Initial password (if not set later via set-password)',
-    example: 'secret123',
+    description:
+      'Role to assign at registration. Defaults to MEMBER. SYSTEM_ADMIN cannot be self-assigned — it is reserved for seed/bootstrap accounts.',
+    enum: MemberRole,
+    example: MemberRole.MEMBER,
   })
   @IsOptional()
-  @IsString()
-  password?: string;
+  @IsEnum(MemberRole)
+  role?: MemberRole;
 }

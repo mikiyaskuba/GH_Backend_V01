@@ -1,10 +1,10 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { MemberEntity, AccountEntity, LoanProductEntity } from '@app/database';
+import { MemberEntity, AccountEntity, LoanProductEntity, ChartOfAccountEntity } from '@app/database';
 import { SeedService } from './seed.service';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([MemberEntity, AccountEntity, LoanProductEntity])],
+  imports: [TypeOrmModule.forFeature([MemberEntity, AccountEntity, LoanProductEntity, ChartOfAccountEntity])],
   providers: [SeedService],
   exports: [SeedService],
 })

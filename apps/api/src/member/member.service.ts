@@ -6,15 +6,32 @@ import {
   MemberEntity,
   AccountEntity,
   MemberStatus,
+  MemberRole,
   AccountType,
   ShareHoldingEntity,
   DocumentAttachmentEntity,
   DocumentType,
   EmploymentType,
+  AuditLogEntity,
 } from '@app/database';
 import { CoreLedgerService } from '@app/core-ledger';
 import { RegisterMemberDto } from '../dto/register-member.dto';
 import BigNumber from 'bignumber.js';
+
+/**
+ * Member status transition map: which target statuses are allowed from each
+ * current status (SS-004 lifecycle tracking). Each transition must be logged.
+ */
+const STATUS_TRANSITIONS: Record<MemberStatus, MemberStatus[]> = {
+  [MemberStatus.PENDING]: [MemberStatus.ACTIVE, MemberStatus.INACTIVE, MemberStatus.SUSPENDED, MemberStatus.EXITED],
+  [MemberStatus.ACTIVE]: [MemberStatus.INACTIVE, MemberStatus.SUSPENDED, MemberStatus.EXITED],
+  [MemberStatus.INACTIVE]: [MemberStatus.ACTIVE, MemberStatus.SUSPENDED, MemberStatus.EXITED],
+  [MemberStatus.SUSPENDED]: [MemberStatus.ACTIVE, MemberStatus.INACTIVE, MemberStatus.EXITED],
+  [MemberStatus.EXITED]: [],
+};
+
+/** Fields that may never be modified after registration (MM-U-001). */
+const IMMUTABLE_FIELDS = ['memberCode', 'kebeleOrFaydaId', 'createdAt', 'id'];
 
 @Injectable()
 export class MemberService {
@@ -27,18 +44,52 @@ export class MemberService {
     private readonly shareHoldingRepo: Repository<ShareHoldingEntity>,
     @InjectRepository(DocumentAttachmentEntity)
     private readonly docRepo: Repository<DocumentAttachmentEntity>,
+    @InjectRepository(AuditLogEntity)
+    private readonly auditRepo: Repository<AuditLogEntity>,
     private readonly coreLedger: CoreLedgerService,
     private readonly dataSource: DataSource,
   ) {}
+
+  /** Appends an immutable audit-log entry (SS-045). */
+  private async recordAudit(params: {
+    userId: string | null;
+    userRole: string | null;
+    action: string;
+    entityName: string;
+    entityId: string | null;
+    beforeValues?: unknown;
+    afterValues?: unknown;
+  }): Promise<void> {
+    await this.auditRepo.save(
+      this.auditRepo.create({
+        userId: params.userId,
+        userRole: params.userRole,
+        action: params.action,
+        entityName: params.entityName,
+        entityId: params.entityId,
+        beforeValues: params.beforeValues != null ? JSON.stringify(params.beforeValues) : null,
+        afterValues: params.afterValues != null ? JSON.stringify(params.afterValues) : null,
+      }),
+    );
+  }
 
   /**
    * Registers a new SACCO member in PENDING state and provisions initial accounts.
    */
   async registerMember(dto: RegisterMemberDto): Promise<{ member: MemberEntity; accounts: AccountEntity[] }> {
-    // Check for existing phone or ID
-    const existingMember = await this.memberRepo.findOne({
-      where: [{ phoneNumber: dto.phoneNumber }, { kebeleOrFaydaId: dto.kebeleOrFaydaId }],
-    });
+    // SYSTEM_ADMIN is reserved for seed/bootstrap accounts — a self-service
+    // registration can never grant it, even when a role is requested.
+    if (dto.role === MemberRole.SYSTEM_ADMIN) {
+      throw new BadRequestException('SYSTEM_ADMIN cannot be self-assigned. Contact an administrator.');
+    }
+
+    // Check for existing phone or ID. Only include conditions with defined
+    // values — TypeORM 1.1 throws on `undefined` in a where clause.
+    const where: Array<{ phoneNumber?: string; kebeleOrFaydaId?: string }> = [{ phoneNumber: dto.phoneNumber }];
+    if (dto.kebeleOrFaydaId) {
+      where.push({ kebeleOrFaydaId: dto.kebeleOrFaydaId });
+    }
+    const existingMember = await this.memberRepo.findOne({ where });
 
     if (existingMember) {
       throw new ConflictException('A member with this phone number or Fayda/Kebele ID already exists.');
@@ -75,8 +126,9 @@ export class MemberService {
         });
       }
 
-      const plainPassword = dto.password || 'Password123!';
-      const passwordHash = await bcrypt.hash(plainPassword, 12);
+      // Migrated/staff-created members must complete the verified password setup
+      // flow; never assign a shared default credential.
+      const passwordHash = dto.password ? await bcrypt.hash(dto.password, 12) : null;
 
       const member = queryRunner.manager.create(MemberEntity, {
         memberCode,
@@ -94,6 +146,7 @@ export class MemberService {
         spousePhoneNumber: dto.spousePhoneNumber || null,
         spouseConsentVerified: !!dto.spouseConsentVerified,
         status: MemberStatus.PENDING, // SS-002: Pending until mandatory share purchase
+        role: dto.role ?? MemberRole.MEMBER,
         passwordHash,
         maritalStatusCertDate: dto.maritalStatusCertDate ? new Date(dto.maritalStatusCertDate) : null,
         referredByMember,
@@ -337,6 +390,69 @@ export class MemberService {
     };
   }
 
+  /**
+   * GET /members/me — profile + role-safe dashboard summary for the
+   * authenticated member (Phase 1: single API contract).
+   *
+   * All figures are derived live from the immutable ledger and share-holding
+   * records — never from locally cached state:
+   *   - totalShares        active (non-redeemed) share certificates
+   *   - shareValue         SHARE_CAPITAL ledger balance
+   *   - regularSavings     REGULAR_SAVINGS ledger balance
+   *   - activeLoanBalance  outstanding LOAN_RECEIVABLE balance(s)
+   *   - maxLoanCapacity    4 × (savings + share value) per R-05
+   */
+  async getMyProfileSummary(memberId: string): Promise<{
+    member: MemberEntity;
+    summary: {
+      totalShares: number;
+      shareValue: string;
+      regularSavings: string;
+      activeLoanBalance: string;
+      maxLoanCapacity: string;
+    };
+  }> {
+    const member = await this.memberRepo.findOne({ where: { id: memberId } });
+    if (!member) throw new NotFoundException('Member not found.');
+
+    const accounts = await this.accountRepo.find({
+      where: { member: { id: memberId } },
+    });
+
+    let regularSavings = new BigNumber(0);
+    let shareValue = new BigNumber(0);
+    let activeLoanBalance = new BigNumber(0);
+    for (const acc of accounts) {
+      const balance = await this.coreLedger.getAccountBalance(acc.id);
+      if (acc.accountType === AccountType.SHARE_CAPITAL) {
+        shareValue = shareValue.plus(balance);
+      } else if (acc.accountType === AccountType.REGULAR_SAVINGS) {
+        regularSavings = regularSavings.plus(balance);
+      } else if (acc.accountType === AccountType.LOAN_RECEIVABLE) {
+        // LOAN_RECEIVABLE carries a debit (negative) balance; abs() = outstanding
+        activeLoanBalance = activeLoanBalance.plus(balance.abs());
+      }
+    }
+
+    const shareHoldings = await this.shareHoldingRepo.find({
+      where: { member: { id: memberId }, isRedeemed: false },
+    });
+    const totalShares = shareHoldings.reduce((sum, h) => sum + h.numberOfShares, 0);
+
+    const maxLoanCapacity = regularSavings.plus(shareValue).times(4);
+
+    return {
+      member,
+      summary: {
+        totalShares,
+        shareValue: shareValue.toFixed(4),
+        regularSavings: regularSavings.toFixed(4),
+        activeLoanBalance: activeLoanBalance.toFixed(4),
+        maxLoanCapacity: maxLoanCapacity.toFixed(4),
+      },
+    };
+  }
+
   async getMemberByCode(memberCode: string): Promise<MemberEntity> {
     const member = await this.memberRepo.findOne({
       where: { memberCode },
@@ -352,17 +468,223 @@ export class MemberService {
     return member;
   }
 
-  async getAllMembers(query?: { status?: MemberStatus; role?: string; search?: string }): Promise<MemberEntity[]> {
+  async getAllMembers(query?: { status?: MemberStatus; role?: string; search?: string; includeDeleted?: boolean }): Promise<MemberEntity[]> {
     const qb = this.memberRepo.createQueryBuilder('m');
+    if (!query?.includeDeleted) {
+      qb.andWhere('m.isDeleted = 0');
+    }
     if (query?.status) {
       qb.andWhere('m.status = :status', { status: query.status });
     }
     if (query?.search) {
+      const s = `%${query.search}%`;
       qb.andWhere(
-        '(m.firstName ILIKE :s OR m.fatherName ILIKE :s OR m.memberCode ILIKE :s OR m.phoneNumber ILIKE :s)',
-        { s: `%${query.search}%` },
+        '(LOWER(m.firstName) LIKE LOWER(:s) OR LOWER(m.fatherName) LIKE LOWER(:s) OR m.memberCode LIKE :s OR m.phoneNumber LIKE :s)',
+        { s },
       );
     }
     return qb.orderBy('m.createdAt', 'DESC').getMany();
+  }
+
+  /**
+   * PUT /members/:code — update member profile and / or lifecycle status (MM-U-001).
+   *
+   * Rules enforced:
+   *  - Immutable fields (memberCode, kebeleOrFaydaId, createdAt) reject with 400.
+   *  - Phone changes must not collide with another member.
+   *  - Status transitions must be legal (see STATUS_TRANSITIONS) and carry a reason.
+   *  - Every mutation is recorded in the audit log with before/after values.
+   */
+  async updateMember(
+    memberCode: string,
+    dto: {
+      firstName?: string;
+      fatherName?: string;
+      grandFatherName?: string;
+      phoneNumber?: string;
+      employerName?: string;
+      employerAddress?: string;
+      businessLicenseNumber?: string;
+      spouseFullName?: string;
+      spousePhoneNumber?: string;
+      spouseConsentVerified?: boolean;
+      status?: MemberStatus;
+      statusReason?: string;
+    },
+    currentUser: { id: string; role: string },
+  ): Promise<{ member: MemberEntity; changes: string[] }> {
+    const member = await this.getMemberByCode(memberCode);
+
+    // ── Immutable field guard ──
+    for (const field of IMMUTABLE_FIELDS) {
+      if (field in dto && dto[field as keyof typeof dto] !== undefined) {
+        throw new BadRequestException(`Field '${field}' is immutable and cannot be modified.`);
+      }
+    }
+
+    const before: Record<string, unknown> = {
+      firstName: member.firstName,
+      fatherName: member.fatherName,
+      grandFatherName: member.grandFatherName,
+      phoneNumber: member.phoneNumber,
+      status: member.status,
+    };
+    const changes: string[] = [];
+
+    // ── Profile fields ──
+    const editable: Array<[keyof typeof dto, string]> = [
+      ['firstName', 'firstName'],
+      ['fatherName', 'fatherName'],
+      ['grandFatherName', 'grandFatherName'],
+      ['employerName', 'employerName'],
+      ['employerAddress', 'employerAddress'],
+      ['businessLicenseNumber', 'businessLicenseNumber'],
+      ['spouseFullName', 'spouseFullName'],
+      ['spousePhoneNumber', 'spousePhoneNumber'],
+    ];
+    for (const [dtoKey, entityKey] of editable) {
+      const value = dto[dtoKey];
+      if (value !== undefined && value !== null && value !== '') {
+        (member as any)[entityKey] = value;
+        changes.push(entityKey);
+      }
+    }
+    if (dto.spouseConsentVerified !== undefined) {
+      member.spouseConsentVerified = dto.spouseConsentVerified;
+      changes.push('spouseConsentVerified');
+    }
+
+    // ── Phone change with uniqueness check ──
+    if (dto.phoneNumber && dto.phoneNumber !== member.phoneNumber) {
+      const existing = await this.memberRepo.findOne({ where: { phoneNumber: dto.phoneNumber } });
+      if (existing && existing.id !== member.id) {
+        throw new ConflictException('Another member already uses this phone number.');
+      }
+      member.phoneNumber = dto.phoneNumber;
+      changes.push('phoneNumber');
+    }
+
+    // ── Status transition (requires a reason for non-reactivation moves) ──
+    if (dto.status && dto.status !== member.status) {
+      const allowed = STATUS_TRANSITIONS[member.status] ?? [];
+      if (!allowed.includes(dto.status)) {
+        throw new BadRequestException(
+          `Invalid status transition ${member.status} → ${dto.status}. Allowed: ${allowed.join(', ') || 'none'}.`,
+        );
+      }
+      if (dto.status === MemberStatus.EXITED) {
+        throw new BadRequestException(
+          'Exit must be processed via the member exit workflow (POST /members/:code/exit) which verifies zero loan balance and processes the savings refund.',
+        );
+      }
+      const downgrade =
+        dto.status === MemberStatus.INACTIVE || dto.status === MemberStatus.SUSPENDED;
+      if (downgrade && !dto.statusReason) {
+        throw new BadRequestException(
+          `A reason is required to move a member to ${dto.status} (SS-004 audit requirement).`,
+        );
+      }
+      before.status = member.status;
+      member.status = dto.status;
+      changes.push('status');
+    }
+
+    const updatedMember = await this.memberRepo.save(member);
+
+    await this.recordAudit({
+      userId: currentUser.id,
+      userRole: currentUser.role,
+      action: 'MEMBER_UPDATE',
+      entityName: 'MemberEntity',
+      entityId: member.id,
+      beforeValues: before,
+      afterValues: {
+        firstName: updatedMember.firstName,
+        fatherName: updatedMember.fatherName,
+        grandFatherName: updatedMember.grandFatherName,
+        phoneNumber: updatedMember.phoneNumber,
+        status: updatedMember.status,
+      },
+    });
+
+    return { member: updatedMember, changes };
+  }
+
+  /**
+   * DELETE /members/:code — soft delete only (MM-D-001).
+   *
+   * Hard deletion is FORBIDDEN (10-year regulatory data retention). Requirements:
+   *  - Member must already be in EXITED status.
+   *  - No active relationships: no DISBURSED/SUBMITTED/APPROVED loans, no active
+   *    share holdings, no positive savings balance.
+   */
+  async softDeleteMember(
+    memberCode: string,
+    currentUser: { id: string; role: string },
+  ): Promise<{ message: string; member: MemberEntity }> {
+    const member = await this.getMemberByCode(memberCode);
+    if (member.isDeleted) {
+      throw new ConflictException(`Member ${memberCode} is already deleted.`);
+    }
+    if (member.status !== MemberStatus.EXITED) {
+      throw new BadRequestException(
+        `Member must be in EXITED status before deletion; current status is ${member.status} (MM-D-001).`,
+      );
+    }
+
+    // Active loans check
+    const activeLoanAccounts = await this.accountRepo.find({
+      where: { member: { id: member.id }, accountType: AccountType.LOAN_RECEIVABLE },
+    });
+    for (const acc of activeLoanAccounts) {
+      const bal = await this.coreLedger.getAccountBalance(acc.id);
+      if (!bal.isZero()) {
+        throw new ConflictException(
+          `Cannot delete member ${memberCode}: outstanding loan balance of ${bal.toFixed(2)} ETB exists.`,
+        );
+      }
+    }
+
+    // Active share holdings check
+    const activeHoldings = await this.shareHoldingRepo.find({
+      where: { member: { id: member.id }, isRedeemed: false },
+    });
+    if (activeHoldings.length > 0) {
+      throw new ConflictException(
+        `Cannot delete member ${memberCode}: ${activeHoldings.length} unredeemed share certificate(s) exist.`,
+      );
+    }
+
+    // Positive savings balance check
+    const savingsAccounts = await this.accountRepo.find({
+      where: { member: { id: member.id }, accountType: AccountType.REGULAR_SAVINGS },
+    });
+    for (const acc of savingsAccounts) {
+      const bal = await this.coreLedger.getAccountBalance(acc.id);
+      if (bal.isGreaterThan(0)) {
+        throw new ConflictException(
+          `Cannot delete member ${memberCode}: savings balance of ${bal.toFixed(2)} ETB must be refunded first.`,
+        );
+      }
+    }
+
+    member.isDeleted = true;
+    member.deletedAt = new Date();
+    member.deletedByUserId = currentUser.id;
+    const saved = await this.memberRepo.save(member);
+
+    await this.recordAudit({
+      userId: currentUser.id,
+      userRole: currentUser.role,
+      action: 'MEMBER_SOFT_DELETE',
+      entityName: 'MemberEntity',
+      entityId: member.id,
+      afterValues: { isDeleted: true, deletedAt: saved.deletedAt, status: saved.status },
+    });
+
+    return {
+      message: `Member ${memberCode} soft-deleted. Records retained per 10-year regulatory requirement.`,
+      member: saved,
+    };
   }
 }

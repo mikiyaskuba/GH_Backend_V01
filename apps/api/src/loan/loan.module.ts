@@ -6,6 +6,8 @@ import {
   LoanApplicationEntity,
   LoanScheduleEntity,
   GuarantorAllocationEntity,
+  LoanProductEntity,
+  JournalEntryEntity,
 } from '@app/database';
 import { CoreLedgerModule } from '@app/core-ledger';
 import { BusinessRulesModule } from '@app/business-rules';
@@ -20,6 +22,8 @@ import { LoanController } from './loan.controller';
       LoanApplicationEntity,
       LoanScheduleEntity,
       GuarantorAllocationEntity,
+      LoanProductEntity,
+      JournalEntryEntity,
     ]),
     CoreLedgerModule,
     BusinessRulesModule,

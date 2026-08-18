@@ -7,6 +7,7 @@ import { MemberEntity } from '@app/database';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtStrategy } from './strategies/jwt.strategy';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
   imports: [
@@ -21,11 +22,12 @@ import { JwtStrategy } from './strategies/jwt.strategy';
         }
         return {
           secret,
-          signOptions: { expiresIn: (config.get<string>('JWT_EXPIRES_IN', '8h')) as any },
+          signOptions: { expiresIn: (config.get<string>('JWT_EXPIRES_IN', '30m')) as any },
         };
       },
     }),
     TypeOrmModule.forFeature([MemberEntity]),
+    NotificationsModule,
   ],
   controllers: [AuthController],
   providers: [AuthService, JwtStrategy],

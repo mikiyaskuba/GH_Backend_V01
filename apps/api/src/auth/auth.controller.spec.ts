@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
+import { MemberRole } from '@app/database';
 
 describe('AuthController', () => {
   let controller: AuthController;
@@ -46,7 +47,8 @@ describe('AuthController', () => {
       const expectedResponse = { message: 'Password updated for member GEB-2026-0001.' };
       authService.setPassword.mockResolvedValue(expectedResponse);
 
-      const result = await controller.setPassword('GEB-2026-0001', setPasswordDto);
+      const currentUser: any = { memberCode: 'GEB-2026-0001', role: MemberRole.MEMBER };
+      const result = await controller.setPassword('GEB-2026-0001', setPasswordDto, currentUser);
       expect(authService.setPassword).toHaveBeenCalledWith('GEB-2026-0001', setPasswordDto);
       expect(result).toEqual(expectedResponse);
     });
