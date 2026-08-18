@@ -6,8 +6,11 @@ import {
   UpdateDateColumn,
   ManyToOne,
   JoinColumn,
+  OneToMany,
 } from 'typeorm';
-import { MemberStatus, MemberRole } from '../enums/sacco-domain.enum';
+import { MemberStatus, MemberRole, EmploymentType } from '../enums/sacco-domain.enum';
+import { BigNumberTransformer } from '../transformers/bignumber.transformer';
+import BigNumber from 'bignumber.js';
 
 @Entity('members')
 export class MemberEntity {
@@ -38,6 +41,30 @@ export class MemberEntity {
   @Column({ type: 'simple-enum', enum: MemberRole, default: MemberRole.MEMBER })
   role: MemberRole;
 
+  @Column({ type: 'simple-enum', enum: EmploymentType, default: EmploymentType.EMPLOYED })
+  employmentType: EmploymentType;
+
+  @Column({ length: 100, nullable: true })
+  employerName: string | null;
+
+  @Column({ length: 200, nullable: true })
+  employerAddress: string | null;
+
+  @Column({ type: 'text', nullable: true, transformer: new BigNumberTransformer() })
+  salaryAmount: BigNumber | null;
+
+  @Column({ length: 50, nullable: true })
+  businessLicenseNumber: string | null;
+
+  @Column({ length: 100, nullable: true })
+  spouseFullName: string | null;
+
+  @Column({ length: 20, nullable: true })
+  spousePhoneNumber: string | null;
+
+  @Column({ type: 'boolean', default: false })
+  spouseConsentVerified: boolean;
+
   /** bcrypt hash — nullable to allow gradual password onboarding */
   @Column({ type: 'text', nullable: true, select: false })
   passwordHash: string | null;
@@ -47,6 +74,27 @@ export class MemberEntity {
 
   @Column({ type: 'date', nullable: true })
   maritalStatusCertDate: Date;
+
+  // Nullable (no DB default): better-sqlite3 fails to apply defaults on
+  // transformer columns; readers already fall back to 0 via `|| new BigNumber(0)`.
+  @Column({ type: 'text', nullable: true, transformer: new BigNumberTransformer() })
+  recruiterCommissionEarned: BigNumber | null;
+
+  @Column({ type: 'text', nullable: true, transformer: new BigNumberTransformer() })
+  recruiterCommissionPaid: BigNumber | null;
+
+  @Column({ type: 'int', default: 0 })
+  failedLoginAttempts: number;
+
+  // No explicit type: TypeORM maps Date → 'datetime' (better-sqlite3) / 'timestamp' (postgres)
+  @Column({ nullable: true })
+  lockedUntil: Date | null;
+
+  @Column({ type: 'text', nullable: true, select: false })
+  twoFactorSecret: string | null;
+
+  @Column({ type: 'boolean', default: false })
+  isTwoFactorEnabled: boolean;
 
   @ManyToOne(() => MemberEntity, { nullable: true })
   @JoinColumn({ name: 'referred_by_member_id' })

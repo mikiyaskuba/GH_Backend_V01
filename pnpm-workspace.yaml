@@ -1,5 +1,10 @@
+packages:
+  - services/*
+
 allowBuilds:
+  '@scarf/scarf': true
   better-sqlite3: true
+  esbuild: false
   msgpackr-extract: false
   sqlite3: true
   unrs-resolver: false

@@ -8,3 +8,8 @@ export * from './entities/ledger-posting.entity';
 export * from './entities/loan-application.entity';
 export * from './entities/loan-schedule.entity';
 export * from './entities/guarantor-allocation.entity';
+export * from './entities/loan-product.entity';
+export * from './entities/share-holding.entity';
+export * from './entities/document-attachment.entity';
+export * from './entities/audit-log.entity';
+export * from './entities/bank-transaction.entity';

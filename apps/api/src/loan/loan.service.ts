@@ -70,6 +70,16 @@ export class LoanService {
     );
   }
 
+  /**
+   * better-sqlite3 does not support pessimistic row locks (single-writer,
+   * serialized); only apply them on drivers that support them (e.g. Postgres).
+   */
+  private pessimisticLockOption(): { lock?: { mode: 'pessimistic_write' } } {
+    const type = (this.dataSource.driver as { options?: { type?: string } })
+      ?.options?.type;
+    return type === 'better-sqlite3' ? {} : { lock: { mode: 'pessimistic_write' } };
+  }
+
   /** Sum of REGULAR_SAVINGS + SHARE_CAPITAL + MINOR_SAVINGS balances for a member. */
   private async getMemberEquity(memberId: string): Promise<BigNumber> {
     const accounts = await this.accountRepo.find({
@@ -250,7 +260,7 @@ export class LoanService {
           for (const acc of collateralAccounts) {
             await queryRunner.manager.findOne(AccountEntity, {
               where: { id: acc.id },
-              lock: { mode: 'pessimistic_write' },
+              ...this.pessimisticLockOption(),
             });
           }
 
@@ -383,7 +393,7 @@ export class LoanService {
           accountType: AccountType.LOAN_RECEIVABLE,
         },
         relations: { member: true },
-        lock: { mode: 'pessimistic_write' },
+        ...this.pessimisticLockOption(),
       });
       if (!loanReceivableAccount) {
         loanReceivableAccount = queryRunner.manager.create(AccountEntity, {
@@ -404,7 +414,7 @@ export class LoanService {
           accountType: AccountType.REGULAR_SAVINGS,
         },
         relations: { member: true },
-        lock: { mode: 'pessimistic_write' },
+        ...this.pessimisticLockOption(),
       });
       if (!savingsAccount) throw new BadRequestException('Member has no savings account.');
 
@@ -503,7 +513,7 @@ export class LoanService {
       const loan = await queryRunner.manager.findOne(LoanApplicationEntity, {
         where: { id: loanId },
         relations: { member: true },
-        lock: { mode: 'pessimistic_write' },
+        ...this.pessimisticLockOption(),
       });
       if (!loan) throw new NotFoundException(`Loan ${loanId} not found.`);
       if (loan.status !== LoanStatus.DISBURSED) {
@@ -521,7 +531,7 @@ export class LoanService {
         ],
         order: { dueDate: 'ASC' },
         relations: { loanApplication: true },
-        lock: { mode: 'pessimistic_write' },
+        ...this.pessimisticLockOption(),
       });
 
       if (pendingInstallments.length === 0) {
@@ -545,14 +555,14 @@ export class LoanService {
       const loanReceivableAccount = await queryRunner.manager.findOne(AccountEntity, {
         where: { member: { id: loan.member.id }, accountType: AccountType.LOAN_RECEIVABLE },
         relations: { member: true },
-        lock: { mode: 'pessimistic_write' },
+        ...this.pessimisticLockOption(),
       });
       if (!loanReceivableAccount) throw new BadRequestException('Loan receivable account not found.');
 
       const savingsAccount = await queryRunner.manager.findOne(AccountEntity, {
         where: { member: { id: loan.member.id }, accountType: AccountType.REGULAR_SAVINGS },
         relations: { member: true },
-        lock: { mode: 'pessimistic_write' },
+        ...this.pessimisticLockOption(),
       });
       if (!savingsAccount) throw new BadRequestException('Member savings account not found.');
 
@@ -599,6 +609,18 @@ export class LoanService {
         remaining = remaining.minus(payment);
         totalPrincipalRepaid = totalPrincipalRepaid.plus(principalPortion);
         totalInterestRepaid = totalInterestRepaid.plus(interestPortion);
+      }
+
+      // ── Guard against principal overshoot from per-installment rounding ──
+      // The proportional split uses schedule values rounded to 2 decimals, so on
+      // the final payment totalPrincipalRepaid can exceed the actual outstanding
+      // receivable by a few fractions of a cent. Cap principal at the outstanding
+      // balance and reclassify the overflow as interest so LOAN_RECEIVABLE clears
+      // to exactly zero when the loan closes (books stay balanced).
+      const principalOverflow = totalPrincipalRepaid.minus(outstandingPrincipalBefore);
+      if (principalOverflow.isGreaterThan(0)) {
+        totalPrincipalRepaid = totalPrincipalRepaid.minus(principalOverflow);
+        totalInterestRepaid = totalInterestRepaid.plus(principalOverflow);
       }
 
       // ── Check for full closure ──

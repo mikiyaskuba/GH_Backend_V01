@@ -57,11 +57,14 @@ export class CoreLedgerService {
     const result = await this.dataSource
       .getRepository(LedgerPostingEntity)
       .createQueryBuilder('posting')
-      .select('SUM(posting.amount)', 'balance')
+      .select('COALESCE(SUM(CAST(posting.amount AS decimal)), 0)', 'balance')
       .where('posting.account_id = :accountId', { accountId })
       .getRawOne();
 
-    return new BigNumber(result?.balance ?? 0);
+    // All stored amounts are fixed-point TEXT (4 decimals), so the true sum is a
+    // 4-decimal value. Round to 4 decimals to strip binary-float noise that
+    // SQLite's SUM(CAST(... AS decimal)) returns (Postgres returns exact NUMERIC).
+    return new BigNumber(result?.balance ?? 0).decimalPlaces(4);
   }
 
   /**
@@ -75,14 +78,25 @@ export class CoreLedgerService {
     const result = await manager
       .getRepository(LedgerPostingEntity)
       .createQueryBuilder('posting')
-      .select('SUM(posting.amount)', 'balance')
+      .select('COALESCE(SUM(CAST(posting.amount AS decimal)), 0)', 'balance')
       .where('posting.account_id = :accountId', { accountId })
       .getRawOne();
 
-    return new BigNumber(result?.balance ?? 0);
+    // See getAccountBalance: strip binary-float noise from SQLite SUM.
+    return new BigNumber(result?.balance ?? 0).decimalPlaces(4);
   }
 
   // ─── Internal ─────────────────────────────────────────────────────────────
+
+  /**
+   * better-sqlite3 does not support pessimistic row locks (single-writer,
+   * serialized); only apply them on drivers that support them (e.g. Postgres).
+   */
+  private pessimisticLockOption(): { lock?: { mode: 'pessimistic_write' } } {
+    const type = (this.dataSource.driver as { options?: { type?: string } })
+      ?.options?.type;
+    return type === 'better-sqlite3' ? {} : { lock: { mode: 'pessimistic_write' } };
+  }
 
   private async _postWithManager(
     dto: PostTransactionDTO,
@@ -126,7 +140,7 @@ export class CoreLedgerService {
     for (const p of dto.postings) {
       const account = await manager.findOne(AccountEntity, {
         where: { id: p.accountId },
-        lock: { mode: 'pessimistic_write' },
+        ...this.pessimisticLockOption(),
       });
       if (!account) {
         throw new BadRequestException(`Account ${p.accountId} not found.`);

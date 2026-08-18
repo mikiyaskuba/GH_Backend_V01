@@ -4,18 +4,29 @@ import {
   Get,
   Body,
   Param,
+  Query,
   ValidationPipe,
   UsePipes,
   UseGuards,
   ForbiddenException,
 } from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiQuery,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 import { MemberService } from './member.service';
 import { RegisterMemberDto } from '../dto/register-member.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import { MemberEntity, MemberRole } from '@app/database';
-import { Public } from '../auth/decorators/public.decorator'; // Import Public decorator
+import { MemberEntity, MemberRole, MemberStatus, DocumentType } from '@app/database';
+import { Public } from '../auth/decorators/public.decorator';
 
+@ApiTags('members')
 @Controller('members')
 @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
 export class MemberController {
@@ -25,18 +36,63 @@ export class MemberController {
    * Register a new SACCO member (Public self-registration for mobile app).
    */
   @Post('register')
-  @Public() // Exempts route from global JwtAuthGuard if enabled
+  @Public()
+  @ApiOperation({ summary: 'Register a new SACCO member' })
+  @ApiResponse({ status: 201, description: 'Member registered; member code returned' })
+  @ApiResponse({ status: 409, description: 'Member with this phone number already exists' })
   async register(@Body() dto: RegisterMemberDto) {
     return this.memberService.registerMember(dto);
   }
 
   /**
+   * Activate member via mandatory share purchase & registration fee (SS-002, R-01, R-02).
+   */
+  @Post(':code/activate')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(MemberRole.ADMIN, MemberRole.STAFF, MemberRole.CASHIER, MemberRole.MANAGER)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Activate a member',
+    description:
+      'Activate member via mandatory share purchase & registration fee (SS-002, R-01, R-02).',
+  })
+  @ApiResponse({ status: 201, description: 'Member activated' })
+  @ApiResponse({ status: 401, description: 'Unauthorized' })
+  @ApiResponse({ status: 403, description: 'Insufficient role' })
+  async activateMember(@Param('code') code: string) {
+    return this.memberService.activateMember(code);
+  }
+
+  /**
+   * Search / List members (SS-008).
+   */
+  @Get()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(MemberRole.ADMIN, MemberRole.STAFF, MemberRole.MANAGER, MemberRole.LOAN_OFFICER, MemberRole.ACCOUNTANT, MemberRole.AUDITOR)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Search / list members', description: 'SS-008.' })
+  @ApiQuery({ name: 'status', required: false, enum: MemberStatus })
+  @ApiQuery({ name: 'role', required: false, description: 'Filter by member role' })
+  @ApiQuery({ name: 'search', required: false, description: 'Search by name, phone, or code' })
+  @ApiResponse({ status: 200, description: 'List of members' })
+  async listMembers(
+    @Query('status') status?: MemberStatus,
+    @Query('role') role?: string,
+    @Query('search') search?: string,
+  ) {
+    return this.memberService.getAllMembers({ status, role, search });
+  }
+
+  /**
    * Fetch a member profile by member code.
-   * - STAFF / ADMIN can look up any member.
-   * - MEMBERs can only retrieve their own profile.
    */
   @Get(':code')
   @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Fetch a member profile by member code' })
+  @ApiResponse({ status: 200, description: 'Member profile' })
+  @ApiResponse({ status: 403, description: 'Members can only view their own profile' })
+  @ApiResponse({ status: 404, description: 'Member not found' })
   async getMember(
     @Param('code') code: string,
     @CurrentUser() currentUser: MemberEntity,
@@ -48,5 +104,85 @@ export class MemberController {
       throw new ForbiddenException('You can only view your own member profile.');
     }
     return this.memberService.getMemberByCode(code);
+  }
+
+  /**
+   * Add document attachment (SS-001, SS-031).
+   */
+  @Post(':code/documents')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Add a document attachment to a member', description: 'SS-001, SS-031.' })
+  @ApiResponse({ status: 201, description: 'Document added' })
+  @ApiResponse({ status: 403, description: 'Members can only upload their own documents' })
+  async addDocument(
+    @Param('code') code: string,
+    @Body() body: { documentType: DocumentType; fileName: string; filePath: string; mimeType?: string; fileSize?: number; expiryDate?: string },
+    @CurrentUser() currentUser: MemberEntity,
+  ) {
+    if (currentUser.role === MemberRole.MEMBER && currentUser.memberCode !== code) {
+      throw new ForbiddenException('You can only upload documents for your own profile.');
+    }
+    return this.memberService.addDocument(code, body);
+  }
+
+  /**
+   * Get member documents.
+   */
+  @Get(':code/documents')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get a member\'s documents' })
+  @ApiResponse({ status: 200, description: 'List of member documents' })
+  async getDocuments(
+    @Param('code') code: string,
+    @CurrentUser() currentUser: MemberEntity,
+  ) {
+    if (currentUser.role === MemberRole.MEMBER && currentUser.memberCode !== code) {
+      throw new ForbiddenException('You can only view your own documents.');
+    }
+    return this.memberService.getMemberDocuments(code);
+  }
+
+  /**
+   * Verify KYC document (SS-031).
+   */
+  @Post('documents/:id/verify')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(MemberRole.ADMIN, MemberRole.STAFF, MemberRole.LOAN_OFFICER, MemberRole.MANAGER)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Verify a KYC document', description: 'SS-031.' })
+  @ApiResponse({ status: 201, description: 'Document verified' })
+  async verifyDocument(
+    @Param('id') documentId: string,
+    @CurrentUser() currentUser: MemberEntity,
+  ) {
+    return this.memberService.verifyDocument(documentId, currentUser.id);
+  }
+
+  /**
+   * Bulk import members from spreadsheet (SS-007).
+   */
+  @Post('bulk-import')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(MemberRole.ADMIN, MemberRole.STAFF, MemberRole.MANAGER)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Bulk import members from a spreadsheet', description: 'SS-007.' })
+  @ApiResponse({ status: 201, description: 'Import summary (created / failed counts)' })
+  async bulkImport(@Body() body: { records: Array<{ fullName: string; phoneNumber: string; kebeleId: string }> }) {
+    return this.memberService.bulkImport(body.records || []);
+  }
+
+  /**
+   * Process member exit and savings refund (SS-017, R-15).
+   */
+  @Post(':code/exit')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(MemberRole.ADMIN, MemberRole.STAFF, MemberRole.MANAGER, MemberRole.ACCOUNTANT)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Process member exit and savings refund', description: 'SS-017, R-15.' })
+  @ApiResponse({ status: 201, description: 'Member exit processed' })
+  async processExit(@Param('code') code: string) {
+    return this.memberService.processMemberExit(code);
   }
 }

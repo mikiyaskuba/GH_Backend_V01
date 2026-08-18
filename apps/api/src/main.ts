@@ -1,6 +1,7 @@
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
@@ -26,8 +27,27 @@ async function bootstrap() {
   app.setGlobalPrefix('api/v1');
   app.enableShutdownHooks();
 
+  // OpenAPI / Swagger documentation
+  const swaggerConfig = new DocumentBuilder()
+    .setTitle('Gebrher SACCO API')
+    .setDescription(
+      'REST API for the Gebrher SACCO core banking system — member ' +
+      'registration, savings, loans, shares, and regulatory reporting.',
+    )
+    .setVersion('1.0.0')
+    .addBearerAuth(
+      { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
+      'JWT-auth',
+    )
+    .build();
+  const document = SwaggerModule.createDocument(app, swaggerConfig);
+  SwaggerModule.setup('api/docs', app, document, {
+    swaggerOptions: { persistAuthorization: true },
+  });
+
   const port = config.get<number>('PORT', 3000);
   await app.listen(port);
   console.log(`Gebrher SACCO API running on port ${port}`);
+  console.log(`Swagger docs available at http://localhost:${port}/api/docs`);
 }
 bootstrap();

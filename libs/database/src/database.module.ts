@@ -8,6 +8,11 @@ import { LedgerPostingEntity } from './entities/ledger-posting.entity';
 import { LoanApplicationEntity } from './entities/loan-application.entity';
 import { LoanScheduleEntity } from './entities/loan-schedule.entity';
 import { GuarantorAllocationEntity } from './entities/guarantor-allocation.entity';
+import { LoanProductEntity } from './entities/loan-product.entity';
+import { ShareHoldingEntity } from './entities/share-holding.entity';
+import { DocumentAttachmentEntity } from './entities/document-attachment.entity';
+import { AuditLogEntity } from './entities/audit-log.entity';
+import { BankTransactionEntity } from './entities/bank-transaction.entity';
 
 const entities = [
   MemberEntity,
@@ -17,6 +22,11 @@ const entities = [
   LoanApplicationEntity,
   LoanScheduleEntity,
   GuarantorAllocationEntity,
+  LoanProductEntity,
+  ShareHoldingEntity,
+  DocumentAttachmentEntity,
+  AuditLogEntity,
+  BankTransactionEntity,
 ];
 
 @Module({
